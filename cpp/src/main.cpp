@@ -1,0 +1,1130 @@
+#include "gl_loader.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <sstream>
+#include <string>
+#include <vector>
+
+struct BenchmarkStats {
+    std::string name;
+    int scene_id;
+    double mean_ms;
+    double median_ms;
+    double min_ms;
+    double max_ms;
+    double p95_ms;
+    double p99_ms;
+    double fps;
+};
+
+struct SceneUniforms {
+    GLint loc_res = -1;
+    GLint loc_mouse = -1;
+    GLint loc_time = -1;
+    GLint loc_aa = -1;
+    GLint loc_ctss = -1;
+    GLint loc_ser = -1;
+    GLint loc_transp = -1;
+    GLint loc_transp_k = -1;
+    GLint loc_alpha1 = -1;
+    GLint loc_alpha2 = -1;
+    GLint loc_alpha3 = -1;
+    GLint loc_show1 = -1;
+    GLint loc_show2 = -1;
+    GLint loc_show3 = -1;
+    GLint loc_steps = -1;
+    GLint loc_cam_static = -1;
+    GLint loc_hq = -1;
+    GLint loc_fix1 = -1;
+    GLint loc_fix2 = -1;
+    GLint loc_zero = -1;
+};
+
+struct ResolutionPreset {
+    int width;
+    int height;
+    const char* label;
+};
+
+static constexpr ResolutionPreset RES_PRESETS_16_9[] = {
+    {  640,  360, "360p"  },
+    {  960,  540, "540p"  },
+    { 1280,  720, "720p"  },
+    { 1600,  900, "900p"  },
+    { 1920, 1080, "1080p" },
+    { 2560, 1440, "1440p" },
+    { 3840, 2160, "4K"    },
+};
+static constexpr int NUM_RES_PRESETS = sizeof(RES_PRESETS_16_9) / sizeof(RES_PRESETS_16_9[0]);
+
+static const char* sceneName(int id) {
+    switch (id) {
+        case 1: return "Primitives";
+        case 2: return "Transparency (Base)";
+        case 3: return "Sponza";
+        case 4: return "Grid Box";
+        case 5: return "Transparency (2 Layers)";
+        case 6: return "Transparency Row (3 Layers)";
+        default: return "Unknown";
+    }
+}
+
+class CTSSApp {
+public:
+    static constexpr int SCENE_PRIMITIVES          = 1;
+    static constexpr int SCENE_TRANSPARENCY        = 2;
+    static constexpr int SCENE_SPONZA              = 3;
+    static constexpr int SCENE_GRID_BOX            = 4;
+    static constexpr int SCENE_TRANSPARENCY_LAYERS = 5;
+    static constexpr int SCENE_TRANSPARENCY_ROW    = 6;
+    static constexpr int NUM_SCENES                = 6;
+
+    int width = 1280;
+    int height = 720;
+    int fb_width = 1280;
+    int fb_height = 720;
+    int render_width = 1280;
+    int render_height = 720;
+    int res_preset_idx = 2; // 1280x720 (720p)
+
+    bool headless = false;
+    bool run_benchmark_on_start = false;
+    bool benchmark_all_scenes = false;
+    int benchmark_frames = 50;
+    std::string csv_output;
+    std::string screenshot_output;
+    std::string hq_screenshot_output;
+    bool pending_screenshot = false;
+    bool pending_hq_screenshot = false;
+
+    // Render state
+    int current_scene = SCENE_PRIMITIVES;
+    int aa_factor = 1; // 1: 1spp, 2: 4spp, 3: 9spp, 4: 16spp
+    bool use_ctss = true;
+    bool use_ser = true;
+    bool use_transparency = false;
+    bool camera_static = true;
+    int transparency_k = 4;
+    float alpha1 = 0.45f; // ID 101 Cyan
+    float alpha2 = 0.55f; // ID 102 Amber
+    float alpha3 = 0.30f; // ID 103 Magenta
+    bool show_trans_1 = true;
+    bool show_trans_2 = true;
+    bool show_trans_3 = true;
+    int max_steps = 2048;
+    bool hq_screenshot = false;
+    bool fix_bitmask_spillover = true;
+    bool fix_raymarch_jump = true;
+
+    // CLI override tracking (preserves explicit flags on initial scene)
+    bool cli_transp_set = false;
+    bool cli_k_set = false;
+
+    // Mouse / keyboard camera orbit (matches Controller.cs)
+    float mouse_x = 0.0f;
+    float mouse_y = 0.0f;
+    float camera_move_speed = 0.6f;
+    bool mouse_dragging = false;
+
+private:
+    GLFWwindow* window = nullptr;
+    GLuint vao = 0;
+    GLuint fbo = 0;
+    GLuint fbo_tex = 0;
+    std::array<GLuint, 2> timer_queries = {0, 0};
+    int query_idx = 0;
+    bool query_primed = false;
+
+    GLuint vert_shader = 0;
+    std::string frag_src_base;
+    std::array<GLuint, NUM_SCENES> programs = {};
+    std::array<SceneUniforms, NUM_SCENES> uniforms;
+
+public:
+    CTSSApp() = default;
+
+    ~CTSSApp() {
+        if (window) {
+            if (timer_queries[0]) glDeleteQueries(2, timer_queries.data());
+            if (fbo_tex) glDeleteTextures(1, &fbo_tex);
+            if (fbo) glDeleteFramebuffers(1, &fbo);
+            if (vao) glDeleteVertexArrays(1, &vao);
+            if (vert_shader) glDeleteShader(vert_shader);
+            for (GLuint p : programs) {
+                if (p) glDeleteProgram(p);
+            }
+            glfwDestroyWindow(window);
+        }
+        glfwTerminate();
+    }
+
+    void applySceneDefaults(int sceneId, bool respectCliOverrides = false) {
+        int saved_k = transparency_k;
+        bool saved_transp = use_transparency;
+
+        switch (sceneId) {
+            case SCENE_TRANSPARENCY:
+                use_transparency = true;
+                transparency_k = 4;
+                alpha1 = 0.45f;
+                alpha2 = 0.55f;
+                break;
+            case SCENE_TRANSPARENCY_LAYERS:
+                use_transparency = true;
+                transparency_k = 4;
+                alpha1 = 0.35f;
+                alpha2 = 0.35f;
+                break;
+            case SCENE_TRANSPARENCY_ROW:
+                use_transparency = true;
+                transparency_k = 6;
+                alpha1 = 0.30f;
+                alpha2 = 0.30f;
+                alpha3 = 0.30f;
+                break;
+            default:
+                use_transparency = false;
+                break;
+        }
+
+        if (respectCliOverrides) {
+            if (cli_transp_set) use_transparency = saved_transp;
+            if (cli_k_set) transparency_k = saved_k;
+        }
+    }
+
+    bool init() {
+        glfwSetErrorCallback([](int err, const char* desc) {
+            std::cerr << "GLFW Error (" << err << "): " << desc << std::endl;
+        });
+
+        if (!glfwInit()) {
+            std::cerr << "Failed to initialize GLFW.\n";
+            return false;
+        }
+
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_VISIBLE, headless ? GLFW_FALSE : GLFW_TRUE);
+
+        window = glfwCreateWindow(
+            width, height,
+            "Cone-Traced Supersampling (CTSS + SER) - GLFW/OpenGL",
+            nullptr, nullptr
+        );
+        if (!window) {
+            std::cerr << "Failed to create GLFW window.\n";
+            return false;
+        }
+
+        glfwMakeContextCurrent(window);
+        glfwSwapInterval(0); // Uncapped for accurate GPU timing
+
+        if (!loadGLFunctions()) {
+            std::cerr << "Failed to load OpenGL 4.3 functions via glfwGetProcAddress.\n";
+            return false;
+        }
+
+        std::cout << "OpenGL Renderer: " << glGetString(GL_RENDERER) << "\n"
+                  << "OpenGL Version:  " << glGetString(GL_VERSION) << "\n"
+                  << "GLSL Version:    " << glGetString(GL_SHADING_LANGUAGE_VERSION) << "\n";
+
+        glfwSetWindowUserPointer(window, this);
+        setupCallbacks();
+
+        if (!headless) {
+            glfwGetFramebufferSize(window, &fb_width, &fb_height);
+        } else {
+            fb_width = render_width;
+            fb_height = render_height;
+        }
+        if (!createOffscreenFBO()) {
+            return false;
+        }
+
+        glGenVertexArrays(1, &vao);
+        glGenQueries(2, timer_queries.data());
+
+        if (!prepareShaderPipeline("shaders/fullscreen.vert", "shaders/ctss.frag")) {
+            return false;
+        }
+
+        applySceneDefaults(current_scene, true);
+        if (!ensureSceneLoaded(current_scene)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    void run() {
+        if (!hq_screenshot_output.empty()) {
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glViewport(0, 0, render_width, render_height);
+            captureHighQualityScreenshot(hq_screenshot_output, 0.0f);
+            if (headless && screenshot_output.empty() && !run_benchmark_on_start) return;
+        }
+
+        if (!screenshot_output.empty()) {
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glViewport(0, 0, render_width, render_height);
+            renderFrameSync(0.0f);
+            saveScreenshotPPM(screenshot_output);
+            if (headless && !run_benchmark_on_start) return;
+        }
+
+        if (run_benchmark_on_start) {
+            runBenchmarkSuite();
+            if (headless) return;
+        }
+
+        printInteractiveHelp();
+
+        auto start_time = std::chrono::high_resolution_clock::now();
+        auto prev_frame_time = start_time;
+        auto last_title_update = start_time;
+        int frame_count = 0;
+        double accumulated_gpu_ms = 0.0;
+
+        while (!glfwWindowShouldClose(window)) {
+            glfwPollEvents();
+
+            auto now = std::chrono::high_resolution_clock::now();
+            float dt = std::chrono::duration<float>(now - prev_frame_time).count();
+            prev_frame_time = now;
+            float time_sec = std::chrono::duration<float>(now - start_time).count();
+
+            updateCameraFromKeyboard(dt);
+
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glViewport(0, 0, render_width, render_height);
+
+            if (pending_hq_screenshot) {
+                pending_hq_screenshot = false;
+                auto sec = std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                captureHighQualityScreenshot("hq-screenshot-" + std::to_string(sec) + ".ppm", time_sec);
+            }
+
+            if (pending_screenshot) {
+                pending_screenshot = false;
+                renderFrameSync(time_sec);
+                auto sec = std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                saveScreenshotPPM("screenshot-" + std::to_string(sec) + ".ppm");
+                query_primed = false;
+            }
+
+            double gpu_ms = renderFramePipelined(time_sec);
+            blitToWindow();
+            glfwSwapBuffers(window);
+
+            if (gpu_ms >= 0.0) {
+                frame_count++;
+                accumulated_gpu_ms += gpu_ms;
+            }
+
+            double elapsed = std::chrono::duration<double>(now - last_title_update).count();
+            if (elapsed >= 0.5 && frame_count > 0) {
+                double avg_gpu = accumulated_gpu_ms / frame_count;
+                double wall_fps = static_cast<double>(frame_count) / elapsed;
+                updateWindowTitle(avg_gpu, wall_fps);
+                frame_count = 0;
+                accumulated_gpu_ms = 0.0;
+                last_title_update = now;
+            }
+        }
+    }
+
+private:
+    bool createOffscreenFBO() {
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+
+        glGenTextures(1, &fbo_tex);
+        glBindTexture(GL_TEXTURE_2D, fbo_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, render_width, render_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fbo_tex, 0);
+
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            std::cerr << "Offscreen FBO is incomplete!\n";
+            return false;
+        }
+        return true;
+    }
+
+    void setRenderResolution(int w, int h, const char* label = nullptr) {
+        render_width = std::max(1, w);
+        render_height = std::max(1, h);
+        if (fbo_tex != 0) {
+            glBindTexture(GL_TEXTURE_2D, fbo_tex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, render_width, render_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        }
+        query_primed = false;
+        std::cout << "Resolution: " << render_width << "x" << render_height;
+        if (label) std::cout << " (" << label << ", 16:9)";
+        std::cout << "\n";
+    }
+
+    void blitToWindow() {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glViewport(0, 0, fb_width, fb_height);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        float targetAspect = static_cast<float>(render_width) / static_cast<float>(render_height);
+        float winAspect = static_cast<float>(fb_width) / static_cast<float>(std::max(1, fb_height));
+        int dstX = 0, dstY = 0, dstW = fb_width, dstH = fb_height;
+        if (winAspect > targetAspect) {
+            dstW = static_cast<int>(std::round(fb_height * targetAspect));
+            dstX = (fb_width - dstW) / 2;
+        } else {
+            dstH = static_cast<int>(std::round(fb_width / targetAspect));
+            dstY = (fb_height - dstH) / 2;
+        }
+
+        glBlitFramebuffer(
+            0, 0, render_width, render_height,
+            dstX, dstY, dstX + dstW, dstY + dstH,
+            GL_COLOR_BUFFER_BIT, GL_LINEAR
+        );
+    }
+
+    void updateCameraFromKeyboard(float dt) {
+        float speed = camera_move_speed;
+        if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+            glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS) {
+            speed *= 2.0f;
+        }
+
+        bool moved = false;
+        if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS) {
+            mouse_x += speed * dt;
+            moved = true;
+        }
+        if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
+            mouse_x -= speed * dt;
+            moved = true;
+        }
+        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS) {
+            mouse_y += speed * dt;
+            moved = true;
+        }
+        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) {
+            mouse_y -= speed * dt;
+            moved = true;
+        }
+
+        if (moved) {
+            mouse_y = std::clamp(mouse_y, -0.3f, 1.25f);
+        }
+    }
+
+    void switchScene(int sceneId) {
+        current_scene = std::clamp(sceneId, 1, NUM_SCENES);
+        applySceneDefaults(current_scene, false);
+        ensureSceneLoaded(current_scene);
+        std::cout << "Scene: " << current_scene << ". " << sceneName(current_scene)
+                  << " (Transparency: " << (use_transparency ? "ON" : "OFF")
+                  << ", K=" << transparency_k << ")\n";
+    }
+
+    void setupCallbacks() {
+        glfwSetFramebufferSizeCallback(window, [](GLFWwindow* win, int w, int h) {
+            auto* app = static_cast<CTSSApp*>(glfwGetWindowUserPointer(win));
+            if (w > 0 && h > 0 && !app->headless) {
+                app->fb_width = w;
+                app->fb_height = h;
+                glViewport(0, 0, w, h);
+            }
+        });
+
+        glfwSetWindowSizeCallback(window, [](GLFWwindow* win, int w, int h) {
+            auto* app = static_cast<CTSSApp*>(glfwGetWindowUserPointer(win));
+            if (w > 0 && h > 0) {
+                app->width = w;
+                app->height = h;
+            }
+        });
+
+        glfwSetMouseButtonCallback(window, [](GLFWwindow* win, int button, int action, int /*mods*/) {
+            auto* app = static_cast<CTSSApp*>(glfwGetWindowUserPointer(win));
+            if (button == GLFW_MOUSE_BUTTON_LEFT) {
+                app->mouse_dragging = (action == GLFW_PRESS);
+            }
+        });
+
+        glfwSetCursorPosCallback(window, [](GLFWwindow* win, double xpos, double ypos) {
+            auto* app = static_cast<CTSSApp*>(glfwGetWindowUserPointer(win));
+            if (app->mouse_dragging && app->width > 0 && app->height > 0) {
+                app->mouse_x = 1.0f - static_cast<float>(xpos) / static_cast<float>(app->width);
+                app->mouse_y = 1.0f - static_cast<float>(ypos) / static_cast<float>(app->height);
+            }
+        });
+
+        glfwSetKeyCallback(window, [](GLFWwindow* win, int key, int /*scancode*/, int action, int mods) {
+            if (action != GLFW_PRESS) return;
+            auto* app = static_cast<CTSSApp*>(glfwGetWindowUserPointer(win));
+
+            switch (key) {
+                case GLFW_KEY_ESCAPE:
+                case GLFW_KEY_Q:
+                    glfwSetWindowShouldClose(win, GLFW_TRUE);
+                    break;
+                case GLFW_KEY_1: app->switchScene(SCENE_PRIMITIVES); break;
+                case GLFW_KEY_2: app->switchScene(SCENE_TRANSPARENCY); break;
+                case GLFW_KEY_3: app->switchScene(SCENE_SPONZA); break;
+                case GLFW_KEY_4: app->switchScene(SCENE_GRID_BOX); break;
+                case GLFW_KEY_5: app->switchScene(SCENE_TRANSPARENCY_LAYERS); break;
+                case GLFW_KEY_6: app->switchScene(SCENE_TRANSPARENCY_ROW); break;
+
+                case GLFW_KEY_7:
+                case GLFW_KEY_J:
+                    app->show_trans_1 = !app->show_trans_1;
+                    std::cout << "Glass 1 (Amber Box): " << (app->show_trans_1 ? "Visible" : "Hidden") << "\n";
+                    break;
+                case GLFW_KEY_8:
+                case GLFW_KEY_K:
+                    app->show_trans_2 = !app->show_trans_2;
+                    std::cout << "Glass 2 (Cyan Sphere): " << (app->show_trans_2 ? "Visible" : "Hidden") << "\n";
+                    break;
+                case GLFW_KEY_9:
+                case GLFW_KEY_L:
+                    app->show_trans_3 = !app->show_trans_3;
+                    std::cout << "Glass 3 (Magenta RoundBox): " << (app->show_trans_3 ? "Visible" : "Hidden") << "\n";
+                    break;
+                case GLFW_KEY_0: {
+                    bool anyOn = app->show_trans_1 || app->show_trans_2 || app->show_trans_3;
+                    app->show_trans_1 = !anyOn;
+                    app->show_trans_2 = !anyOn;
+                    app->show_trans_3 = !anyOn;
+                    std::cout << "All Glass Layers: " << (app->show_trans_1 ? "Visible" : "Hidden") << "\n";
+                    break;
+                }
+
+                case GLFW_KEY_EQUAL:
+                case GLFW_KEY_KP_ADD:
+                    app->camera_move_speed = std::min(2.5f, app->camera_move_speed + 0.1f);
+                    std::cout << "Camera speed: " << std::fixed << std::setprecision(2) << app->camera_move_speed << "\n";
+                    break;
+                case GLFW_KEY_MINUS:
+                case GLFW_KEY_KP_SUBTRACT:
+                    app->camera_move_speed = std::max(0.05f, app->camera_move_speed - 0.1f);
+                    std::cout << "Camera speed: " << std::fixed << std::setprecision(2) << app->camera_move_speed << "\n";
+                    break;
+
+                case GLFW_KEY_C:
+                    app->use_ctss = !app->use_ctss;
+                    std::cout << "CTSS: " << (app->use_ctss ? "ON" : "OFF (Sphere Tracing)") << "\n";
+                    break;
+                case GLFW_KEY_E:
+                    app->use_ser = !app->use_ser;
+                    std::cout << "SER:  " << (app->use_ser ? "ON" : "OFF") << "\n";
+                    break;
+                case GLFW_KEY_T:
+                    app->use_transparency = !app->use_transparency;
+                    std::cout << "Transparency (K-Bitmasks): " << (app->use_transparency ? "ON" : "OFF") << "\n";
+                    break;
+                case GLFW_KEY_A:
+                    app->aa_factor = (app->aa_factor % 4) + 1;
+                    std::cout << "SSAA: " << app->aa_factor << "x" << app->aa_factor
+                              << " (" << (app->aa_factor * app->aa_factor) << " spp)\n";
+                    break;
+                case GLFW_KEY_V: {
+                    if (mods & GLFW_MOD_SHIFT) {
+                        app->res_preset_idx = (app->res_preset_idx + NUM_RES_PRESETS - 1) % NUM_RES_PRESETS;
+                    } else {
+                        app->res_preset_idx = (app->res_preset_idx + 1) % NUM_RES_PRESETS;
+                    }
+                    const auto& p = RES_PRESETS_16_9[app->res_preset_idx];
+                    app->setRenderResolution(p.width, p.height, p.label);
+                    break;
+                }
+                case GLFW_KEY_SPACE:
+                    app->camera_static = !app->camera_static;
+                    std::cout << "Camera Spin: " << (app->camera_static ? "OFF (Static)" : "ON") << "\n";
+                    break;
+                case GLFW_KEY_R:
+                    app->mouse_x = 0.0f;
+                    app->mouse_y = 0.0f;
+                    std::cout << "Reset camera position.\n";
+                    break;
+                case GLFW_KEY_S:
+                    app->pending_screenshot = true;
+                    break;
+                case GLFW_KEY_H:
+                    app->pending_hq_screenshot = true;
+                    break;
+                case GLFW_KEY_F1:
+                    app->fix_bitmask_spillover = !app->fix_bitmask_spillover;
+                    std::cout << "Fix 1 (K-Bitmask Spillover): "
+                              << (app->fix_bitmask_spillover ? "ON" : "OFF") << "\n";
+                    break;
+                case GLFW_KEY_F2:
+                    app->fix_raymarch_jump = !app->fix_raymarch_jump;
+                    std::cout << "Fix 2 (Raymarch Continue + ID Guard): "
+                              << (app->fix_raymarch_jump ? "ON" : "OFF") << "\n";
+                    break;
+                case GLFW_KEY_B:
+                    app->runBenchmarkSuite();
+                    break;
+            }
+        });
+    }
+
+    static std::string readFile(const std::string& path) {
+        std::ifstream file(path);
+        if (!file.is_open()) {
+            std::cerr << "Cannot open shader file: " << path << std::endl;
+            return "";
+        }
+        std::stringstream ss;
+        ss << file.rdbuf();
+        return ss.str();
+    }
+
+    static bool compileShader(GLuint shader, const std::string& source, const std::string& label) {
+        const char* src = source.c_str();
+        glShaderSource(shader, 1, &src, nullptr);
+        glCompileShader(shader);
+
+        GLint success = 0;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+        if (!success) {
+            GLint len = 0;
+            glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &len);
+            std::vector<char> log(len > 0 ? len : 1);
+            glGetShaderInfoLog(shader, len, nullptr, log.data());
+            std::cerr << "Shader compile error (" << label << "):\n" << log.data() << std::endl;
+            return false;
+        }
+        return true;
+    }
+
+    static std::string injectSceneDefine(const std::string& fragSrc, int sceneId) {
+        const std::string versionTag = "#version 430 core";
+        size_t pos = fragSrc.find(versionTag);
+        std::string defineLine = "\n#define SCENE " + std::to_string(sceneId) + "\n";
+        if (pos != std::string::npos) {
+            size_t lineEnd = fragSrc.find('\n', pos);
+            if (lineEnd != std::string::npos) {
+                return fragSrc.substr(0, lineEnd + 1) + defineLine + fragSrc.substr(lineEnd + 1);
+            }
+        }
+        return versionTag + defineLine + fragSrc;
+    }
+
+    bool prepareShaderPipeline(const std::string& vertPath, const std::string& fragPath) {
+        std::string vertSrc = readFile(vertPath);
+        frag_src_base = readFile(fragPath);
+        if (vertSrc.empty() || frag_src_base.empty()) return false;
+
+        vert_shader = glCreateShader(GL_VERTEX_SHADER);
+        if (!compileShader(vert_shader, vertSrc, vertPath)) {
+            glDeleteShader(vert_shader);
+            vert_shader = 0;
+            return false;
+        }
+        return true;
+    }
+
+    bool ensureSceneLoaded(int sceneId) {
+        int s = std::clamp(sceneId - 1, 0, NUM_SCENES - 1);
+        if (programs[s] != 0) return true;
+
+        auto t0 = std::chrono::high_resolution_clock::now();
+        std::string fragSrc = injectSceneDefine(frag_src_base, sceneId);
+        GLuint fragShader = glCreateShader(GL_FRAGMENT_SHADER);
+        if (!compileShader(fragShader, fragSrc, "shaders/ctss.frag [SCENE=" + std::to_string(sceneId) + "]")) {
+            glDeleteShader(fragShader);
+            return false;
+        }
+
+        GLuint prog = glCreateProgram();
+        glAttachShader(prog, vert_shader);
+        glAttachShader(prog, fragShader);
+        glLinkProgram(prog);
+        glDeleteShader(fragShader);
+
+        GLint linked = 0;
+        glGetProgramiv(prog, GL_LINK_STATUS, &linked);
+        if (!linked) {
+            GLint len = 0;
+            glGetProgramiv(prog, GL_INFO_LOG_LENGTH, &len);
+            std::vector<char> log(len > 0 ? len : 1);
+            glGetProgramInfoLog(prog, len, nullptr, log.data());
+            std::cerr << "Program link error (SCENE=" << sceneId << "):\n" << log.data() << std::endl;
+            glDeleteProgram(prog);
+            return false;
+        }
+
+        programs[s] = prog;
+        SceneUniforms& u = uniforms[s];
+        u.loc_res        = glGetUniformLocation(prog, "u_resolution");
+        u.loc_mouse      = glGetUniformLocation(prog, "u_mouse");
+        u.loc_time       = glGetUniformLocation(prog, "u_time");
+        u.loc_aa         = glGetUniformLocation(prog, "u_aa_factor");
+        u.loc_ctss       = glGetUniformLocation(prog, "u_use_ctss");
+        u.loc_ser        = glGetUniformLocation(prog, "u_use_ser");
+        u.loc_transp     = glGetUniformLocation(prog, "u_use_transparency");
+        u.loc_transp_k   = glGetUniformLocation(prog, "u_transparency_k");
+        u.loc_alpha1     = glGetUniformLocation(prog, "u_transparent_alpha_1");
+        u.loc_alpha2     = glGetUniformLocation(prog, "u_transparent_alpha_2");
+        u.loc_alpha3     = glGetUniformLocation(prog, "u_transparent_alpha_3");
+        u.loc_show1      = glGetUniformLocation(prog, "u_show_trans_1");
+        u.loc_show2      = glGetUniformLocation(prog, "u_show_trans_2");
+        u.loc_show3      = glGetUniformLocation(prog, "u_show_trans_3");
+        u.loc_steps      = glGetUniformLocation(prog, "u_max_steps");
+        u.loc_cam_static = glGetUniformLocation(prog, "u_camera_static");
+        u.loc_hq         = glGetUniformLocation(prog, "u_hq_screenshot");
+        u.loc_fix1       = glGetUniformLocation(prog, "u_fix_bitmask_spillover");
+        u.loc_fix2       = glGetUniformLocation(prog, "u_fix_raymarch_jump");
+        u.loc_zero       = glGetUniformLocation(prog, "u_zero");
+
+        auto t1 = std::chrono::high_resolution_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        std::cout << "Compiled Scene " << sceneId << " (" << sceneName(sceneId) << ") shader in "
+                  << std::fixed << std::setprecision(1) << ms << " ms.\n";
+        return true;
+    }
+
+    void bindSceneUniforms(float time_sec) {
+        ensureSceneLoaded(current_scene);
+        int idx = std::clamp(current_scene - 1, 0, NUM_SCENES - 1);
+        GLuint prog = programs[idx];
+        const SceneUniforms& u = uniforms[idx];
+
+        glUseProgram(prog);
+        glUniform2f(u.loc_res, static_cast<float>(render_width), static_cast<float>(render_height));
+        glUniform4f(u.loc_mouse, mouse_x, mouse_y, 0.0f, 0.0f);
+        glUniform1f(u.loc_time, time_sec);
+        glUniform1i(u.loc_aa, aa_factor);
+        glUniform1i(u.loc_ctss, use_ctss ? 1 : 0);
+        glUniform1i(u.loc_ser, use_ser ? 1 : 0);
+        glUniform1i(u.loc_transp, use_transparency ? 1 : 0);
+        glUniform1i(u.loc_transp_k, transparency_k);
+        glUniform1f(u.loc_alpha1, alpha1);
+        glUniform1f(u.loc_alpha2, alpha2);
+        glUniform1f(u.loc_alpha3, alpha3);
+        glUniform1i(u.loc_show1, show_trans_1 ? 1 : 0);
+        glUniform1i(u.loc_show2, show_trans_2 ? 1 : 0);
+        glUniform1i(u.loc_show3, show_trans_3 ? 1 : 0);
+        glUniform1i(u.loc_steps, max_steps);
+        glUniform1i(u.loc_cam_static, camera_static ? 1 : 0);
+        glUniform1i(u.loc_hq, hq_screenshot ? 1 : 0);
+        glUniform1i(u.loc_fix1, fix_bitmask_spillover ? 1 : 0);
+        glUniform1i(u.loc_fix2, fix_raymarch_jump ? 1 : 0);
+        glUniform1i(u.loc_zero, 0);
+    }
+
+    double renderFramePipelined(float time_sec) {
+        bindSceneUniforms(time_sec);
+        glBindVertexArray(vao);
+
+        int current_q = query_idx;
+        int prev_q = 1 - query_idx;
+
+        glBeginQuery(GL_TIME_ELAPSED, timer_queries[current_q]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glEndQuery(GL_TIME_ELAPSED);
+
+        double result_ms = -1.0;
+        if (query_primed) {
+            GLuint64 elapsed_ns = 0;
+            glGetQueryObjectui64v(timer_queries[prev_q], GL_QUERY_RESULT, &elapsed_ns);
+            result_ms = static_cast<double>(elapsed_ns) / 1e6;
+        }
+        query_idx = prev_q;
+        query_primed = true;
+        return result_ms;
+    }
+
+    double renderFrameSync(float time_sec) {
+        bindSceneUniforms(time_sec);
+        glBindVertexArray(vao);
+
+        glBeginQuery(GL_TIME_ELAPSED, timer_queries[0]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glEndQuery(GL_TIME_ELAPSED);
+
+        GLuint64 elapsed_ns = 0;
+        glGetQueryObjectui64v(timer_queries[0], GL_QUERY_RESULT, &elapsed_ns);
+        return static_cast<double>(elapsed_ns) / 1e6;
+    }
+
+    BenchmarkStats benchmarkConfig(
+        const std::string& name, int scene, bool ctss, bool ser, int aa, bool transp, int frames)
+    {
+        current_scene = scene;
+        use_ctss = ctss;
+        use_ser = ser;
+        aa_factor = aa;
+        use_transparency = transp;
+
+        ensureSceneLoaded(scene);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, render_width, render_height);
+
+        const int warmup = std::min(10, std::max(3, frames / 5));
+        for (int i = 0; i < warmup; i++) {
+            renderFrameSync(static_cast<float>(i) * 0.016f);
+        }
+        glFinish();
+
+        std::vector<double> timings;
+        timings.reserve(frames);
+
+        for (int i = 0; i < frames; i++) {
+            double ms = renderFrameSync(static_cast<float>(i) * 0.016f);
+            timings.push_back(ms);
+        }
+        glFinish();
+
+        std::sort(timings.begin(), timings.end());
+        double sum = std::accumulate(timings.begin(), timings.end(), 0.0);
+        double mean = sum / static_cast<double>(timings.size());
+        double median = timings[timings.size() / 2];
+        double min_val = timings.front();
+        double max_val = timings.back();
+        double p95 = timings[std::min(timings.size() - 1, static_cast<size_t>(timings.size() * 0.95))];
+        double p99 = timings[std::min(timings.size() - 1, static_cast<size_t>(timings.size() * 0.99))];
+        double fps = (mean > 0.0) ? (1000.0 / mean) : 0.0;
+
+        return { name, scene, mean, median, min_val, max_val, p95, p99, fps };
+    }
+
+    void runBenchmarkSuite() {
+        int saved_scene = current_scene;
+        bool saved_ctss = use_ctss;
+        bool saved_ser = use_ser;
+        int saved_aa = aa_factor;
+        bool saved_transp = use_transparency;
+
+        std::vector<int> scenes_to_run;
+        if (benchmark_all_scenes) {
+            scenes_to_run = {
+                SCENE_PRIMITIVES, SCENE_TRANSPARENCY, SCENE_SPONZA,
+                SCENE_GRID_BOX, SCENE_TRANSPARENCY_LAYERS, SCENE_TRANSPARENCY_ROW
+            };
+        } else {
+            scenes_to_run = { current_scene };
+        }
+
+        std::vector<BenchmarkStats> all_results;
+
+        for (int sc : scenes_to_run) {
+            applySceneDefaults(sc, false);
+            std::cout << "\n=====================================================================================================\n";
+            std::cout << "  GPU BENCHMARK SUITE (GL_TIME_ELAPSED) | Scene " << sc << ": " << sceneName(sc)
+                      << " | Resolution: " << render_width << "x" << render_height
+                      << " | Frames: " << benchmark_frames << "\n";
+            std::cout << "=====================================================================================================\n";
+
+            std::vector<BenchmarkStats> results;
+            bool is_transp_scene = (sc == SCENE_TRANSPARENCY || sc == SCENE_TRANSPARENCY_LAYERS || sc == SCENE_TRANSPARENCY_ROW);
+
+            auto runStep = [&](const std::string& label, bool ctss, bool ser, int aa, bool transp) {
+                std::cout << "  Running " << std::left << std::setw(28) << label << "..." << std::flush;
+                BenchmarkStats st = benchmarkConfig(label, sc, ctss, ser, aa, transp, benchmark_frames);
+                std::cout << " " << std::fixed << std::setprecision(2) << st.mean_ms << " ms ("
+                          << std::setprecision(1) << st.fps << " FPS)\n";
+                results.push_back(st);
+                all_results.push_back(st);
+            };
+
+            runStep("Sphere Tracing (1spp)",   false, false, 1, false);
+            runStep("CTSS Only (1spp)",        true,  false, 1, false);
+            runStep("CTSS + SER (1spp)",       true,  true,  1, false);
+            if (is_transp_scene) {
+                runStep("CTSS + SER + K-Bitmask", true, true, 1, true);
+            }
+            runStep("SSAA 2x2 (4spp)",         false, false, 2, false);
+            runStep("SSAA 4x4 (16spp)",        false, false, 4, false);
+
+            std::cout << "\n-----------------------------------------------------------------------------------------------------\n";
+            std::cout << std::left  << std::setw(26) << "Method"
+                      << std::right << std::setw(11) << "Mean(ms)"
+                      << std::setw(11) << "Med(ms)"
+                      << std::setw(11) << "Min(ms)"
+                      << std::setw(11) << "P95(ms)"
+                      << std::setw(11) << "P99(ms)"
+                      << std::setw(12) << "Equiv.FPS"
+                      << "\n";
+            std::cout << "-----------------------------------------------------------------------------------------------------\n";
+
+            for (const auto& r : results) {
+                std::cout << std::left  << std::setw(26) << r.name
+                          << std::right << std::fixed << std::setprecision(3)
+                          << std::setw(11) << r.mean_ms
+                          << std::setw(11) << r.median_ms
+                          << std::setw(11) << r.min_ms
+                          << std::setw(11) << r.p95_ms
+                          << std::setw(11) << r.p99_ms
+                          << std::setprecision(1) << std::setw(12) << r.fps
+                          << "\n";
+            }
+            std::cout << "-----------------------------------------------------------------------------------------------------\n";
+
+            const auto& ctss_ser = results[2];
+            const auto& ssaa_4  = results[results.size() - 2];
+            const auto& ssaa_16 = results[results.size() - 1];
+            std::cout << "  Speedup CTSS+SER vs SSAA 2x2 (4spp):  "
+                      << std::fixed << std::setprecision(2) << (ssaa_4.mean_ms / ctss_ser.mean_ms) << "x\n"
+                      << "  Speedup CTSS+SER vs SSAA 4x4 (16spp): "
+                      << std::fixed << std::setprecision(2) << (ssaa_16.mean_ms / ctss_ser.mean_ms) << "x\n";
+        }
+
+        if (!csv_output.empty()) {
+            std::ofstream csv(csv_output);
+            if (csv.is_open()) {
+                csv << "Scene,Method,Width,Height,Mean_ms,Median_ms,Min_ms,Max_ms,P95_ms,P99_ms,FPS\n";
+                for (const auto& r : all_results) {
+                    csv << sceneName(r.scene_id) << "," << r.name << "," << render_width << "," << render_height << ","
+                        << r.mean_ms << "," << r.median_ms << "," << r.min_ms << ","
+                        << r.max_ms << "," << r.p95_ms << "," << r.p99_ms << "," << r.fps << "\n";
+                }
+                std::cout << "\nSaved benchmark CSV to: " << csv_output << "\n";
+            } else {
+                std::cerr << "Failed to write CSV file: " << csv_output << "\n";
+            }
+        }
+
+        current_scene = saved_scene;
+        use_ctss = saved_ctss;
+        use_ser = saved_ser;
+        aa_factor = saved_aa;
+        use_transparency = saved_transp;
+        query_primed = false;
+    }
+
+    void captureHighQualityScreenshot(const std::string& filename, float time_sec) {
+        int saved_steps = max_steps;
+        bool saved_hq = hq_screenshot;
+
+        hq_screenshot = true;
+        max_steps = 4096;
+
+        bindSceneUniforms(time_sec);
+        glBindVertexArray(vao);
+
+        // Render in scissor tiles so long HQ shader passes never trigger GPU hangcheck
+        constexpr int TILES_X = 4;
+        constexpr int TILES_Y = 4;
+        glEnable(GL_SCISSOR_TEST);
+        double total_gpu_ms = 0.0;
+        for (int ty = 0; ty < TILES_Y; ty++) {
+            int y0 = (ty * render_height) / TILES_Y;
+            int y1 = ((ty + 1) * render_height) / TILES_Y;
+            for (int tx = 0; tx < TILES_X; tx++) {
+                int x0 = (tx * render_width) / TILES_X;
+                int x1 = ((tx + 1) * render_width) / TILES_X;
+                glScissor(x0, y0, x1 - x0, y1 - y0);
+                glBeginQuery(GL_TIME_ELAPSED, timer_queries[0]);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                glEndQuery(GL_TIME_ELAPSED);
+                GLuint64 elapsed_ns = 0;
+                glGetQueryObjectui64v(timer_queries[0], GL_QUERY_RESULT, &elapsed_ns);
+                total_gpu_ms += static_cast<double>(elapsed_ns) / 1e6;
+            }
+        }
+        glDisable(GL_SCISSOR_TEST);
+
+        saveScreenshotPPM(filename);
+        std::cout << "HQ Screenshot GPU time: " << std::fixed << std::setprecision(2) << total_gpu_ms << " ms\n";
+
+        hq_screenshot = saved_hq;
+        max_steps = saved_steps;
+        query_primed = false;
+    }
+
+    void saveScreenshotPPM(const std::string& filename) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        std::vector<unsigned char> pixels(static_cast<size_t>(render_width) * render_height * 3);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, render_width, render_height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+
+        std::ofstream ppm(filename, std::ios::binary);
+        if (!ppm.is_open()) {
+            std::cerr << "Failed to open screenshot output file: " << filename << std::endl;
+            return;
+        }
+        ppm << "P6\n" << render_width << " " << render_height << "\n255\n";
+        for (int y = render_height - 1; y >= 0; y--) {
+            ppm.write(reinterpret_cast<const char*>(&pixels[static_cast<size_t>(y) * render_width * 3]), render_width * 3);
+        }
+        std::cout << "Saved screenshot: " << filename << " (" << render_width << "x" << render_height << ")\n";
+    }
+
+    void updateWindowTitle(double avg_gpu_ms, double wall_fps) {
+        std::ostringstream oss;
+        oss << "CTSS+SER (GLFW) | " << sceneName(current_scene)
+            << " | " << render_width << "x" << render_height
+            << " | CTSS: " << (use_ctss ? "ON" : "OFF")
+            << " | SER: " << (use_ser ? "ON" : "OFF")
+            << " | Transp: " << (use_transparency ? "ON" : "OFF")
+            << " (K=" << transparency_k << ")"
+            << " | F1:" << (fix_bitmask_spillover ? "ON" : "OFF")
+            << " F2:" << (fix_raymarch_jump ? "ON" : "OFF")
+            << " | AA: " << (aa_factor * aa_factor) << "spp"
+            << " | GPU: " << std::fixed << std::setprecision(2) << avg_gpu_ms << " ms"
+            << " | FPS: " << static_cast<int>(wall_fps);
+        glfwSetWindowTitle(window, oss.str().c_str());
+    }
+
+    static void printInteractiveHelp() {
+        std::cout << "Interactive GLFW Mode Controls:\n"
+                  << "  [Left Mouse Drag] Orbit camera\n"
+                  << "  [Arrow Keys]      Orbit camera (hold Shift for 2x speed)\n"
+                  << "  [+ / -]           Adjust keyboard camera speed\n"
+                  << "  [1-6]             Switch scene:\n"
+                  << "                      1: Primitives\n"
+                  << "                      2: Transparency (Base)\n"
+                  << "                      3: Sponza\n"
+                  << "                      4: Grid Box\n"
+                  << "                      5: Transparency Layers (2 Layers)\n"
+                  << "                      6: Transparency Row (3 Layers)\n"
+                  << "  [7/J, 8/K, 9/L]   Toggle Glass Layer 1 (Amber), 2 (Cyan), 3 (Magenta)\n"
+                  << "  [0]               Toggle all 3 Glass Layers on/off\n"
+                  << "  [C]               Toggle CTSS (Cone-Traced Supersampling)\n"
+                  << "  [E]               Toggle SER (Subpixel Edge Reconstruction)\n"
+                  << "  [T]               Toggle K-Bitmasks Transparency\n"
+                  << "  [F1]              Toggle Fix 1 (K-Bitmask per-bit spillover)\n"
+                  << "  [F2]              Toggle Fix 2 (Raymarch jump continue + hardHit ID guard)\n"
+                  << "  [A]               Cycle SSAA (1x1 -> 2x2 -> 3x3 -> 4x4)\n"
+                  << "  [V / Shift+V]     Cycle 16:9 resolution (360p -> 540p -> 720p -> 900p -> 1080p -> 1440p -> 4K)\n"
+                  << "  [Space]           Toggle camera auto-spin\n"
+                  << "  [R]               Reset camera\n"
+                  << "  [B]               Run GPU benchmark suite for current scene\n"
+                  << "  [S]               Save screenshot (.ppm)\n"
+                  << "  [H]               Save high-quality screenshot (small steps <= 0.01 / 1x cone)\n"
+                  << "  [ESC / Q]         Quit\n\n";
+    }
+};
+
+static void printUsage(const char* prog) {
+    std::cout << "Usage: " << prog << " [options]\n"
+              << "Options:\n"
+              << "  --benchmark            Run automated GPU benchmark suite on launch\n"
+              << "  --headless             Run offscreen via FBO without showing a window\n"
+              << "  --scene <1..6|all>     Select scene (1: Primitives, 2: Transp, 3: Sponza,\n"
+              << "                                       4: Grid Box, 5: 2-Layer Transp, 6: 3-Layer Row)\n"
+              << "  --frames <N>           Frames per benchmark configuration (default: 50)\n"
+              << "  --width <W>            Render width (default: 1280)\n"
+              << "  --height <H>           Render height (default: 720)\n"
+              << "  --res <preset>         16:9 preset: 360p, 540p, 720p, 900p, 1080p, 1440p, 4k\n"
+              << "  --ctss <0|1>           Enable/disable CTSS (default: 1)\n"
+              << "  --ser <0|1>            Enable/disable SER (default: 1)\n"
+              << "  --transparency <0|1>   Override K-Bitmasks transparency toggle\n"
+              << "  --fix1 <0|1>           Enable/disable Fix 1: K-bitmask spillover (default: 1)\n"
+              << "  --fix2 <0|1>           Enable/disable Fix 2: raymarch jump/ID guard (default: 1)\n"
+              << "  --k <2..8>             Override K-Bitmasks K depth (default: scene-specific)\n"
+              << "  --layers <XYZ>         3-digit layer visibility for Scene 6 (e.g. 111, 101)\n"
+              << "  --aa <1..4>            Initial SSAA grid factor NxN (default: 1)\n"
+              << "  --csv <path>           Save benchmark results to CSV\n"
+              << "  --screenshot <path>    Render a frame and save PPM screenshot\n"
+              << "  --hq-screenshot <path> Render a high-quality frame (small steps) and save PPM\n"
+              << "  -h, --help             Show help message\n";
+}
+
+int main(int argc, char** argv) {
+    CTSSApp app;
+
+    for (int i = 1; i < argc; i++) {
+        std::string arg = argv[i];
+        if (arg == "--benchmark") {
+            app.run_benchmark_on_start = true;
+        } else if (arg == "--headless") {
+            app.headless = true;
+        } else if (arg == "--scene" && i + 1 < argc) {
+            std::string val = argv[++i];
+            if (val == "all") {
+                app.benchmark_all_scenes = true;
+            } else {
+                app.current_scene = std::clamp(std::stoi(val), 1, CTSSApp::NUM_SCENES);
+            }
+        } else if (arg == "--frames" && i + 1 < argc) {
+            app.benchmark_frames = std::stoi(argv[++i]);
+        } else if (arg == "--width" && i + 1 < argc) {
+            app.render_width = std::max(1, std::stoi(argv[++i]));
+        } else if (arg == "--height" && i + 1 < argc) {
+            app.render_height = std::max(1, std::stoi(argv[++i]));
+        } else if (arg == "--res" && i + 1 < argc) {
+            std::string r = argv[++i];
+            std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (r == "2160p") r = "4k";
+            bool matched = false;
+            for (int p = 0; p < NUM_RES_PRESETS; p++) {
+                std::string lbl = RES_PRESETS_16_9[p].label;
+                std::transform(lbl.begin(), lbl.end(), lbl.begin(), [](unsigned char c) { return std::tolower(c); });
+                if (r == lbl) {
+                    app.res_preset_idx = p;
+                    app.render_width = RES_PRESETS_16_9[p].width;
+                    app.render_height = RES_PRESETS_16_9[p].height;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                std::cerr << "Unknown resolution preset: " << r << "\n";
+                return 1;
+            }
+        } else if (arg == "--ctss" && i + 1 < argc) {
+            app.use_ctss = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--ser" && i + 1 < argc) {
+            app.use_ser = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--transparency" && i + 1 < argc) {
+            app.use_transparency = (std::stoi(argv[++i]) != 0);
+            app.cli_transp_set = true;
+        } else if (arg == "--fix1" && i + 1 < argc) {
+            app.fix_bitmask_spillover = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--fix2" && i + 1 < argc) {
+            app.fix_raymarch_jump = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--k" && i + 1 < argc) {
+            app.transparency_k = std::clamp(std::stoi(argv[++i]), 2, 8);
+            app.cli_k_set = true;
+        } else if (arg == "--layers" && i + 1 < argc) {
+            std::string bits = argv[++i];
+            if (bits.size() >= 3) {
+                app.show_trans_1 = (bits[0] != '0');
+                app.show_trans_2 = (bits[1] != '0');
+                app.show_trans_3 = (bits[2] != '0');
+            }
+        } else if (arg == "--aa" && i + 1 < argc) {
+            app.aa_factor = std::clamp(std::stoi(argv[++i]), 1, 4);
+        } else if (arg == "--csv" && i + 1 < argc) {
+            app.csv_output = argv[++i];
+        } else if (arg == "--screenshot" && i + 1 < argc) {
+            app.screenshot_output = argv[++i];
+        } else if (arg == "--hq-screenshot" && i + 1 < argc) {
+            app.hq_screenshot_output = argv[++i];
+        } else if (arg == "--help" || arg == "-h") {
+            printUsage(argv[0]);
+            return 0;
+        } else {
+            std::cerr << "Unknown argument: " << arg << "\n";
+            printUsage(argv[0]);
+            return 1;
+        }
+    }
+
+    if (!app.init()) {
+        std::cerr << "Initialization failed.\n";
+        return 1;
+    }
+
+    app.run();
+    return 0;
+}

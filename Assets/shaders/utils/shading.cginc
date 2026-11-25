@@ -4,28 +4,102 @@
 #include "sdf.cginc"
 #include "shading_defs.cginc"
 
-// http://iquilezles.org/www/articles/rmshadows/rmshadows.htm
-float calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax)
+float getSampleAlpha(float id)
 {
-    float res = 1.;
+    if (_USE_TRANSPARENCY < 0.5)
+        return 1.0;
+    if (abs(id - 101.0) < 0.1)
+        return clamp(_TRANSPARENT_ALPHA_1, 0.05, 0.95);
+    if (abs(id - 102.0) < 0.1)
+        return clamp(_TRANSPARENT_ALPHA_2, 0.05, 0.95);
+    return 1.0;
+}
+
+bool isTransparentSample(float id)
+{
+    return (_USE_TRANSPARENCY > 0.5) && (id >= 100.0 && id <= 110.0);
+}
+
+// http://iquilezles.org/www/articles/rmshadows/rmshadows.htm
+float calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax, in float selfId)
+{
+    if (_USE_TRANSPARENCY < 0.5)
+    {
+        float res = 1.;
+        float t = mint;
+        for (int i = 0; i < MAX_SHADOW_STEPS; i++)
+        {
+            float3 p = ro + rd * t;
+            float h = sdf(p).x;
+            float s = clamp(8. * h / t, 0., 1.);
+            res = min(res, s * s * (3. - 2. * s));
+
+            #ifdef GRID
+            float d2cell = abs(sd2dBox(opRep(p, GRID).xz, 0.5*GRID.xz));
+            t += clamp(sign(h) * min(max(d2cell, 0.01), abs(h)), MIN_SHADOW_STEP_SIZE, MAX_SHADOW_STEP_SIZE); // mod for grid
+            #else
+            t += clamp(h, MIN_SHADOW_STEP_SIZE, MAX_SHADOW_STEP_SIZE);
+            #endif
+
+            if (res < 0.004 || t > tmax) break;
+        }
+        return clamp(res, 0., 1.);
+    }
+
+    float opaqueRes = 1.;
+    float transMin1 = 1.; // ID 101
+    float transMin2 = 1.; // ID 102
+    bool skip1 = isTransparentSample(selfId) && (abs(selfId - 101.0) < 0.1);
+    bool skip2 = isTransparentSample(selfId) && (abs(selfId - 102.0) < 0.1);
+
     float t = mint;
     for (int i = 0; i < MAX_SHADOW_STEPS; i++)
     {
         float3 p = ro + rd * t;
-        float h = sdf(p).x;
-        float s = clamp(8. * h / t, 0., 1.);
-        res = min(res, s * s * (3. - 2. * s));
+        float2 h = querySDF(p, skip1, skip2);
+        float s = clamp(8. * h.x / t, 0., 1.);
+        float penumbra = s * s * (3. - 2. * s);
+
+        if (isTransparentSample(h.y))
+        {
+            if (abs(h.y - 101.0) < 0.1)
+            {
+                transMin1 = min(transMin1, penumbra);
+                if (h.x <= 0.0) { skip1 = true; continue; }
+            }
+            else if (abs(h.y - 102.0) < 0.1)
+            {
+                transMin2 = min(transMin2, penumbra);
+                if (h.x <= 0.0) { skip2 = true; continue; }
+            }
+            else
+            {
+                skip1 = true;
+                skip2 = true;
+                t += MIN_SHADOW_STEP_SIZE;
+                continue;
+            }
+        }
+        else
+        {
+            opaqueRes = min(opaqueRes, penumbra);
+            if (opaqueRes < 0.004) break;
+        }
 
         #ifdef GRID
         float d2cell = abs(sd2dBox(opRep(p, GRID).xz, 0.5*GRID.xz));
-        t += clamp(sign(h.x) * min(max(d2cell, 0.01), abs(h.x)), MIN_SHADOW_STEP_SIZE, MAX_SHADOW_STEP_SIZE); // mod for grid
+        t += clamp(sign(h.x) * min(max(d2cell, 0.01), abs(h.x)), MIN_SHADOW_STEP_SIZE, MAX_SHADOW_STEP_SIZE);
         #else
-        t += clamp(h, MIN_SHADOW_STEP_SIZE, MAX_SHADOW_STEP_SIZE);
+        t += clamp(h.x, MIN_SHADOW_STEP_SIZE, MAX_SHADOW_STEP_SIZE);
         #endif
 
-        if (res < 0.004 || t > tmax) break;
+        if (t > tmax) break;
     }
-    return clamp(res, 0., 1.);
+
+    float totalTrans = opaqueRes;
+    totalTrans *= lerp(1.0, transMin1, getSampleAlpha(101.0));
+    totalTrans *= lerp(1.0, transMin2, getSampleAlpha(102.0));
+    return clamp(totalTrans, 0., 1.);
 }
 
 #ifdef USE_AO
@@ -36,8 +110,8 @@ float calcAO(in float3 pos, in float3 nor)
     for (int i = 0; i < 5; i++)
     {
         float h = 0.01 + 0.12 * float(i) / 4.;
-        float d = sdf(pos + h * nor).x;
-        occ += (h - d) * sca;
+        float2 res = sdf(pos + h * nor);
+        occ += (h - res.x) * sca * getSampleAlpha(res.y);
         sca *= 0.95;
         if (occ > 0.35) break;
     }
@@ -111,7 +185,7 @@ float3 shadedColor(
         float dif = saturate(dot(nor, lig));
 #ifdef USE_SUN_SDF
         if( dif>0.0001 )
-            dif *= calcSoftshadow(pos, lig, MIN_SHADOW_TRACE_T, MAX_SHADOW_TRACE_T);
+            dif *= calcSoftshadow(pos, lig, MIN_SHADOW_TRACE_T, MAX_SHADOW_TRACE_T, m);
 #endif
         float spe = pow(saturate(dot(nor, hal)), 16.);
         spe *= dif;
@@ -131,7 +205,7 @@ float3 shadedColor(
         spe *= dif;
         spe *= 0.04 + 0.96 * pow(clamp(1. + dot(nor, rd), 0., 1.), 5.);
         //if( spe>0.001 )
-        spe *= lerp(SKY_COLOR * calcSoftshadow(pos, ref, 0.005, MAX_SHADOW_TRACE_T), 1., 0.1);
+        spe *= lerp(SKY_COLOR * calcSoftshadow(pos, ref, 0.005, MAX_SHADOW_TRACE_T, m), 1., 0.1);
         lin += col * 0.60 * dif * SKY_COLOR;
         lin += 1.0 * spe * SKY_COLOR * ks;
     }

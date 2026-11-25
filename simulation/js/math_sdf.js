@@ -1,7 +1,7 @@
 /**
  * math_sdf.js
- * Mathematical primitives and Signed Distance Field (SDF) functions
- * ported and adapted from Assets/shaders/utils/{math.cginc, sdf.cginc, render_defs.cginc}
+ * Mathematical primitives, CSG operators, SDF queries, and CTSS/SER/OIT bitmask math
+ * Ported and adapted from cpp/shaders/ctss.frag & Assets/shaders/utils/
  */
 
 export const MathSDF = {
@@ -28,10 +28,16 @@ export const MathSDF = {
         return this.lerp(targetFrom, targetTo, rel);
     },
 
+    // CSG Operators
+    opUnion(d1, d2) { return Math.min(d1, d2); },
+    opIntersection(d1, d2) { return Math.max(d1, d2); },
+    opSubtraction(d1, d2) { return Math.max(d1, -d2); },
+
     // Polynomial smooth min (from math.cginc)
     opSmoothMin2(a, b, k = 15) {
-        const h = Math.max(k - Math.abs(a - b), 0.0) / k;
-        return Math.min(a, b) - h * h * k * 0.25;
+        const safeK = Math.max(k, 0.001);
+        const h = Math.max(safeK - Math.abs(a - b), 0.0) / safeK;
+        return Math.min(a, b) - h * h * safeK * 0.25;
     },
 
     // 2D SDF Primitives
@@ -57,49 +63,58 @@ export const MathSDF = {
         return this.length(this.sub(pa, this.scale(ba, h)));
     },
 
-    // 2D Crease / Sharp Corner SDF (combines two intersecting half-planes)
-    // Used specifically for demonstrating Subpixel Edge Reconstruction (SER)
+    // 2D Crease / Sharp Corner SDF (intersection of two half-planes)
     sdCrease(p, apex, angleRad = Math.PI / 4, length = 120) {
-        // Rotated local coordinates
         const rel = this.sub(p, apex);
-        // Plane 1 normal and Plane 2 normal
         const n1 = { x: Math.cos(angleRad), y: -Math.sin(angleRad) };
         const n2 = { x: -Math.cos(angleRad), y: -Math.sin(angleRad) };
         const d1 = this.dot(rel, n1);
         const d2 = this.dot(rel, n2);
-        // Intersection of half-spaces (convex crease)
         const dCrease = Math.max(d1, d2);
-        // Cap the bottom
         const dBottom = rel.y - length;
         return Math.max(dCrease, dBottom);
     },
 
     // Composite scene evaluation for 2D visualizations
     sceneSDF(p, sceneType = 'default', customParams = {}) {
+        if (sceneType === 'csg') {
+            const cCenter = customParams.circleCenter || { x: 290, y: 200 };
+            const cRad = customParams.circleRadius || 80;
+            const bCenter = customParams.boxCenter || { x: 410, y: 215 };
+            const bSize = customParams.boxSize || { x: 75, y: 65 };
+            const dA = this.sdCircle(p, cCenter, cRad);
+            const dB = this.sdBox(p, bCenter, bSize, 12);
+            const op = customParams.op || 'smooth';
+            if (op === 'union') return this.opUnion(dA, dB);
+            if (op === 'intersect') return this.opIntersection(dA, dB);
+            if (op === 'subtract') return this.opSubtraction(dA, dB);
+            return this.opSmoothMin2(dA, dB, customParams.smoothK || 35);
+        }
+
         if (sceneType === 'crease') {
-            const apex = customParams.apex || { x: 340, y: 220 };
+            const apex = customParams.apex || { x: 320, y: 170 };
             const angle = customParams.angle || Math.PI / 3.5;
-            return this.sdCrease(p, apex, angle, 160);
+            return this.sdCrease(p, apex, angle, 200);
         }
 
         if (sceneType === 'silhouette') {
-            const circleCenter = customParams.circleCenter || { x: 380, y: 200 };
-            const circleRadius = customParams.circleRadius || 75;
-            const boxCenter = customParams.boxCenter || { x: 500, y: 280 };
-            const boxSize = customParams.boxSize || { x: 60, y: 60 };
+            const circleCenter = customParams.circleCenter || { x: 255, y: 175 };
+            const circleRadius = customParams.circleRadius || 56;
+            const boxCenter = customParams.boxCenter || { x: 365, y: 255 };
+            const boxSize = customParams.boxSize || { x: 52, y: 52 };
 
             const dCircle = this.sdCircle(p, circleCenter, circleRadius);
             const dBox = this.sdBox(p, boxCenter, boxSize, 10);
-            return this.opSmoothMin2(dCircle, dBox, 20);
+            return this.opSmoothMin2(dCircle, dBox, 18);
         }
 
-        // Default scene with multiple primitives
+        // Default Stage 2 scene: sphere + rounded box
         const c1 = this.sdCircle(p, { x: 300, y: 190 }, 65);
-        const b1 = this.sdBox(p, { x: 450, y: 230 }, { x: 55, y: 55 }, 8);
+        const b1 = this.sdBox(p, { x: 455, y: 235 }, { x: 55, y: 55 }, 8);
         return Math.min(c1, b1);
     },
 
-    // Calculate normal via central differences
+    // Calculate normal via central differences (2D spatial gradient)
     calcNormal2D(p, sceneType = 'default', h = 1.0, customParams = {}) {
         const dx = this.sceneSDF({ x: p.x + h, y: p.y }, sceneType, customParams) -
                    this.sceneSDF({ x: p.x - h, y: p.y }, sceneType, customParams);
@@ -108,15 +123,20 @@ export const MathSDF = {
         return this.normalize({ x: dx, y: dy });
     },
 
-    // Multi-scale normal & discrete Laplacian curvature (from sdf.cginc calcNormalH4)
-    calcNormalAndCurvature2D(p, sceneType = 'default', hMicro = 0.5, hMacro = 20.0, customParams = {}) {
-        // Micro-scale normal (nPrimary)
-        const nPrimary = this.calcNormal2D(p, sceneType, hMicro, customParams);
+    // Raw unnormalized gradient magnitude |∇f| to inspect Eikonal deviation
+    calcGradientMag2D(p, sceneType = 'default', h = 1.0, customParams = {}) {
+        const dx = (this.sceneSDF({ x: p.x + h, y: p.y }, sceneType, customParams) -
+                    this.sceneSDF({ x: p.x - h, y: p.y }, sceneType, customParams)) / (2.0 * h);
+        const dy = (this.sceneSDF({ x: p.x, y: p.y + h }, sceneType, customParams) -
+                    this.sceneSDF({ x: p.x, y: p.y - h }, sceneType, customParams)) / (2.0 * h);
+        return Math.hypot(dx, dy);
+    },
 
-        // Macro-scale normal (nLarge)
+    // Multi-scale normal & discrete Laplacian curvature (from ctss.frag calcNormalH4)
+    calcNormalAndCurvature2D(p, sceneType = 'default', hMicro = 0.5, hMacro = 20.0, customParams = {}) {
+        const nPrimary = this.calcNormal2D(p, sceneType, hMicro, customParams);
         const nLarge = this.calcNormal2D(p, sceneType, hMacro, customParams);
 
-        // Discrete 2D Laplacian curvature: Δf(p) = (f(x+h) + f(x-h) + f(y+h) + f(y-h) - 4*f(p))
         const h0 = this.sceneSDF(p, sceneType, customParams);
         const h1 = this.sceneSDF({ x: p.x + hMacro, y: p.y }, sceneType, customParams);
         const h2 = this.sceneSDF({ x: p.x - hMacro, y: p.y }, sceneType, customParams);
@@ -124,33 +144,30 @@ export const MathSDF = {
         const h4 = this.sceneSDF({ x: p.x, y: p.y - hMacro }, sceneType, customParams);
         const curvature = (h1 + h2 + h3 + h4 - 4.0 * h0) / (hMacro * hMacro);
 
-        // Cosine similarity
         const cosSim = this.dot(nPrimary, nLarge);
 
         return { nPrimary, nLarge, curvature, cosSim };
     },
 
     /**
-     * Discrete 32-bit Visibility Mask Generator (from render.cginc lines 148-201)
+     * Discrete 32-bit Visibility Mask Generator (from ctss.frag getVisibilityMask)
      * Maps circular cone cross-section into 6 horizontal rows with 4, 6, 6, 6, 6, 4 bits (32 bits total).
      */
     getVisibilityMask(coneOcclusion, normal2d) {
-        // Ensure non-zero components
         const nx = Math.abs(normal2d.x) < 0.001 ? 0.001 * (normal2d.x < 0 ? -1 : 1) : normal2d.x;
         const ny = Math.abs(normal2d.y) < 0.001 ? 0.001 * (normal2d.y < 0 ? -1 : 1) : normal2d.y;
 
         const len = Math.hypot(nx, ny);
         const n = { x: nx / len, y: ny / len };
 
-        // h = distance to boundary in normalized cone coordinates [-1, 1]
-        let h = -(1.0 - 2.0 * coneOcclusion);
+        // h = signed distance to boundary plane in normalized cone space [-1, 1]
+        const h = -(1.0 - 2.0 * coneOcclusion);
 
-        // y = a*x + b line equation
+        // Separating line: y = a*x + b
         const a = -n.x / n.y;
         const b = h * (n.y * n.y + n.x * n.x) / n.y;
         const t = 0.5 / a;
 
-        // 6 horizontal sampling lines in [-1, 1]
         const yLevels = [-1.0, -0.6, -0.2, 0.2, 0.6, 1.0];
         const vis = yLevels.map(y => this.saturate((y - b) * t + 0.5));
 
@@ -170,10 +187,16 @@ export const MathSDF = {
         mask_int |= (shiftVal(mask6, shifts[4]) & mask6) << 4;
         mask_int |= (shiftVal(mask6, shifts[5]) & mask4) >>> 1;
 
-        return mask_int >>> 0; // Return unsigned 32-bit integer
+        return {
+            mask: mask_int >>> 0,
+            lineA: a,
+            lineB: b,
+            h,
+            norm2d: n
+        };
     },
 
-    // Count 1-bits in a 32-bit integer (popcount)
+    // Count 1-bits in a 32-bit unsigned integer (popcount)
     bitCountOnes(num) {
         let n = num >>> 0;
         n = n - ((n >>> 1) & 0x55555555);
@@ -182,21 +205,39 @@ export const MathSDF = {
     },
 
     /**
-     * K-Bitmasks Non-Binary Visibility Accumulator (from TVCG 2023 Sec. VI)
+     * K-Bitmasks Order-Independent Transparency Accumulator (from ctss.frag lines 1089-1105)
+     * Claims L out of K bitmask slots for each covered bit in geomMask.
+     * Returns detailed allocation record so the visualizer can color-code every slot.
      */
-    accumulateKBitmasks(kMasks, geomMask, alpha, K = 4) {
+    accumulateKBitmasks(kMasks, kOwners, geomMask, alpha, K = 4, ownerId = 1) {
         const L = alpha >= 0.99 ? K : Math.max(1, Math.round(alpha * K));
         let addedBits = 0;
+        const perSlotClaimed = new Array(K).fill(0);
+
         for (let l = 0; l < L; l++) {
             for (let k = 0; k < K; k++) {
                 const available = (geomMask & ~kMasks[k]) >>> 0;
                 if (available !== 0) {
                     kMasks[k] = (kMasks[k] | available) >>> 0;
+                    perSlotClaimed[k] = (perSlotClaimed[k] | available) >>> 0;
+                    if (kOwners && kOwners[k]) {
+                        for (let bit = 0; bit < 32; bit++) {
+                            if ((available & (1 << bit)) !== 0) {
+                                kOwners[k][bit] = ownerId;
+                            }
+                        }
+                    }
                     addedBits += this.bitCountOnes(available);
                     break;
                 }
             }
         }
-        return addedBits / (K * 32);
+
+        return {
+            L,
+            addedBits,
+            weight: addedBits / (K * 32),
+            perSlotClaimed
+        };
     }
 };

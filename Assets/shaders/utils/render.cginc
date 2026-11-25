@@ -2,8 +2,8 @@
 #define RENDER_H
 
 #include "sdf.cginc"
-#include "shading.cginc"
 #include "render_defs.cginc"
+#include "shading.cginc"
 
 float3x3 setCamera(float3 ro, float3 ta, float cr)
 {
@@ -210,22 +210,6 @@ int bitCountOnes(int num) {
     return count;
 }
 
-float getSampleAlpha(float id)
-{
-    if (_USE_TRANSPARENCY < 0.5)
-        return 1.0;
-    if (abs(id - 101.0) < 0.1)
-        return clamp(_TRANSPARENT_ALPHA_1, 0.05, 0.95);
-    if (abs(id - 102.0) < 0.1)
-        return clamp(_TRANSPARENT_ALPHA_2, 0.05, 0.95);
-    return 1.0;
-}
-
-bool isTransparentSample(float id)
-{
-    return (_USE_TRANSPARENCY > 0.5) && (id >= 100.0 && id <= 110.0);
-}
-
 #ifdef USE_SUBPIXEL_EDGE_RESOLVE
 float resolve_primary_edge_visibility(const float3 n1, const float3 n2, float h1, float h2,
     const float3 rd, const float3 searchDir, float coneRadius)
@@ -398,7 +382,7 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
                 inTransparency = true;
                 hasHitP = false;
                 hardHitP = false;
-                t += max(coneRad * 2.5, 0.08);
+                t += max(coneRad * 1.0, 0.08);
             }
             else
             {

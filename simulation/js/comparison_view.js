@@ -1,7 +1,7 @@
 /**
  * comparison_view.js
- * Stage 4: Real-Time Side-by-Side Pixel Grid Comparison
- * Compares: No AA vs SSAA (4x/8x) vs CTSS vs CTSS + SER
+ * Stage 6: Real-Time Side-by-Side Pixel Grid Comparison
+ * Compares: No AA (1 ray) vs Brute-Force SSAA (4 rays) vs CTSS Only (1 cone) vs CTSS + SER (1 cone)
  */
 
 import { MathSDF } from './math_sdf.js';
@@ -10,14 +10,33 @@ export class ComparisonView {
     constructor(canvas, options = {}) {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
-        this.angle = 0.35; // Interactive rotation angle
-        this.zoom = 1.0;
+        this.angle = 0.28;
         this.isDragging = false;
         this.lastMouseX = 0;
 
-        // Render resolution for the comparison tiles
-        this.tileRes = 64; // 64x64 virtual pixels rendered and magnified
+        this.params = {
+            tileRes: 56,
+            rotSpeed: 0.3,
+            showGrid: false
+        };
+
+        // Synchronous offscreen buffer avoids async createImageBitmap flicker
+        this.offCanvas = document.createElement('canvas');
+        this.offCanvas.width = this.params.tileRes;
+        this.offCanvas.height = this.params.tileRes;
+        this.offCtx = this.offCanvas.getContext('2d');
+
         this.setupEvents();
+    }
+
+    setParam(key, val) {
+        if (this.params[key] !== undefined) {
+            this.params[key] = val;
+            if (key === 'tileRes') {
+                this.offCanvas.width = val;
+                this.offCanvas.height = val;
+            }
+        }
     }
 
     setupEvents() {
@@ -30,7 +49,7 @@ export class ComparisonView {
             if (!this.isDragging) return;
             const dx = e.clientX - this.lastMouseX;
             this.lastMouseX = e.clientX;
-            this.angle += dx * 0.01;
+            this.angle += dx * 0.012;
         });
 
         window.addEventListener('mouseup', () => {
@@ -39,9 +58,8 @@ export class ComparisonView {
     }
 
     update(dt) {
-        // Subtle ambient wobble if not dragging
         if (!this.isDragging) {
-            this.angle += dt * 0.0003;
+            this.angle += dt * 0.0006 * this.params.rotSpeed;
         }
     }
 
@@ -55,17 +73,12 @@ export class ComparisonView {
         const halfW = w / 2;
         const halfH = h / 2;
 
-        // 4 Quadrants:
-        // Top-Left:     No AA (Classic Sphere Tracing)
-        // Top-Right:    Conventional SSAA (4x Brute-Force)
-        // Bottom-Left:  CTSS Only (Smooth Silhouettes, Aliased Creases)
-        // Bottom-Right: CTSS + SER (Full Antialiased Solution)
-        this.renderTile(ctx, 0, 0, halfW, halfH, 'No AA (Standard Sphere Tracing)', 'no_aa', '#f43f5e', '1 Ray/Pixel | Heavy Jaggies');
-        this.renderTile(ctx, halfW, 0, halfW, halfH, 'Conventional SSAA (4x Grid)', 'ssaa', '#38bdf8', '4 Rays/Pixel | 4x Heavy Cost');
-        this.renderTile(ctx, 0, halfH, halfW, halfH, 'CTSS Only (Cone-Traced)', 'ctss', '#fbbf24', '1 Cone/Pixel | Silhouettes Smooth, Creases Aliased');
-        this.renderTile(ctx, halfW, halfH, halfW, halfH, 'CTSS + SER (This Project)', 'ctss_ser', '#10b981', '1 Cone/Pixel | Full Analytical Subpixel AA');
+        this.renderTile(ctx, 0, 0, halfW, halfH, '1. No AA (Sphere Tracing Baseline)', 'no_aa', '#f43f5e', '1 Ray/Pixel | Aliased Silhouette + Aliased Crease');
+        this.renderTile(ctx, halfW, 0, halfW, halfH, '2. Brute-Force 4× SSAA', 'ssaa', '#38bdf8', '4 Rays/Pixel | 4× Compute Cost, Smoothed');
+        this.renderTile(ctx, 0, halfH, halfW, halfH, '3. CTSS Only (Cone-Traced)', 'ctss', '#fbbf24', '1 Cone/Pixel | Smooth Silhouette, Aliased Internal Crease');
+        this.renderTile(ctx, halfW, halfH, halfW, halfH, '4. CTSS + SER (Full Pipeline)', 'ctss_ser', '#10b981', '1 Cone/Pixel | Smooth Silhouette & Analytical Crease');
 
-        // Divider lines
+        // Quadrant dividers
         ctx.strokeStyle = '#334155';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -75,36 +88,32 @@ export class ComparisonView {
     }
 
     renderTile(ctx, rx, ry, rw, rh, title, mode, badgeColor, subtext) {
-        // Tile background
         ctx.fillStyle = '#090d16';
         ctx.fillRect(rx, ry, rw, rh);
 
-        // Render synthetic test scene (crease + silhouette) at virtual pixel resolution
         const margin = 10;
-        const headerH = 45;
+        const headerH = 44;
         const renderW = rw - margin * 2;
         const renderH = rh - headerH - margin;
+        const res = this.params.tileRes;
 
-        const imgData = ctx.createImageData(this.tileRes, this.tileRes);
+        const imgData = this.offCtx.createImageData(res, res);
         const data = imgData.data;
 
         const cosA = Math.cos(this.angle);
         const sinA = Math.sin(this.angle);
+        const pixelSize = 2.6 / res;
 
-        // Render each virtual pixel
-        for (let py = 0; py < this.tileRes; py++) {
-            for (let px = 0; px < this.tileRes; px++) {
-                // Normalized coordinates [-1, 1]
-                const u = (px / (this.tileRes - 1)) * 2 - 1;
-                const v = (py / (this.tileRes - 1)) * 2 - 1;
+        for (let py = 0; py < res; py++) {
+            for (let px = 0; px < res; px++) {
+                const u = (px / (res - 1)) * 2 - 1;
+                const v = (py / (res - 1)) * 2 - 1;
 
-                // Rotate coordinates
-                const ru = u * cosA - v * sinA;
-                const rv = u * sinA + v * cosA;
+                const ru = (u * cosA - v * sinA) * 1.3;
+                const rv = (u * sinA + v * cosA) * 1.3;
 
-                let color = this.evaluatePixel(ru, rv, mode);
-
-                const idx = (py * this.tileRes + px) * 4;
+                const color = this.evaluatePixel(ru, rv, mode, pixelSize);
+                const idx = (py * res + px) * 4;
                 data[idx] = color.r;
                 data[idx + 1] = color.g;
                 data[idx + 2] = color.b;
@@ -112,66 +121,71 @@ export class ComparisonView {
             }
         }
 
-        // Draw pixelated image magnified into canvas
-        createImageBitmap(imgData).then(bitmap => {
-            ctx.save();
-            ctx.imageSmoothingEnabled = false; // Keep nearest-neighbor to emphasize subpixel AA differences
-            ctx.drawImage(bitmap, rx + margin, ry + headerH, renderW, renderH);
-            ctx.restore();
-        });
+        this.offCtx.putImageData(imgData, 0, 0);
 
-        // Header & Badge
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this.offCanvas, rx + margin, ry + headerH, renderW, renderH);
+
+        if (this.params.showGrid) {
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+            ctx.lineWidth = 0.6;
+            const stepX = renderW / res;
+            const stepY = renderH / res;
+            ctx.beginPath();
+            for (let i = 1; i < res; i++) {
+                ctx.moveTo(rx + margin + i * stepX, ry + headerH);
+                ctx.lineTo(rx + margin + i * stepX, ry + headerH + renderH);
+                ctx.moveTo(rx + margin, ry + headerH + i * stepY);
+                ctx.lineTo(rx + margin + renderW, ry + headerH + i * stepY);
+            }
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        // Tile Title & Badge
         ctx.fillStyle = '#f8fafc';
         ctx.font = 'bold 12px sans-serif';
-        ctx.fillText(title, rx + 14, ry + 22);
+        ctx.fillText(title, rx + 14, ry + 20);
 
         ctx.fillStyle = badgeColor;
         ctx.font = '10px monospace';
-        ctx.fillText(subtext, rx + 14, ry + 37);
+        ctx.fillText(subtext, rx + 14, ry + 35);
     }
 
-    evaluatePixel(u, v, mode) {
-        // Scene SDF composed of an internal sharp crease (cube corner) + silhouette
-        const p = { x: u * 1.5, y: v * 1.5 };
+    // SDF of a crisp wedged diamond prism so outer silhouette + internal ridge are both stressed
+    prismSDF(x, y) {
+        const dBox = MathSDF.sdBox({ x, y }, { x: 0, y: 0 }, { x: 0.72, y: 0.56 }, 0.0);
+        // Angled roof cutoff for sharp apex silhouette
+        const dRoof = Math.abs(x) * 0.55 + y * 0.8 - 0.52;
+        return Math.max(dBox, dRoof);
+    }
 
-        // Normal colors for the two faces of the crease
-        const colLeft = { r: 34, g: 197, b: 94 };    // Greenish facet
-        const colRight = { r: 168, g: 85, b: 247 };  // Purple facet
-        const colBg = { r: 15, g: 23, b: 42 };        // Background
+    evaluatePixel(x, y, mode, pixelSize) {
+        const colLeft = { r: 16, g: 185, b: 129 };   // Emerald left facet
+        const colRight = { r: 168, g: 85, b: 247 };  // Purple right facet
+        const colBg = { r: 15, g: 23, b: 42 };       // Dark sky background
 
-        // Sharp crease boundary along x = 0 (transformed)
-        const dCrease = p.x;
-        // Silhouette boundary along y = -0.5
-        const dSilhouette = p.y + 0.45;
-
-        // Is inside object?
-        const isSolid = (dSilhouette < 0) && (Math.abs(p.x) < 0.7);
-
-        if (!isSolid) {
-            return colBg;
-        }
-
-        const pixelSize = 2.0 / this.tileRes;
+        const dEdge = this.prismSDF(x, y);
+        const dCrease = x; // Internal sharp ridge splitting left & right faces
 
         if (mode === 'no_aa') {
-            // 1-bit point sample at pixel center
+            if (dEdge >= 0) return colBg;
             return dCrease < 0 ? colLeft : colRight;
         }
 
         if (mode === 'ssaa') {
-            // 4x subpixel jittered sampling
             let r = 0, g = 0, b = 0;
             const subOffsets = [
                 [-0.25, -0.25], [0.25, -0.25],
                 [-0.25, 0.25], [0.25, 0.25]
             ];
             subOffsets.forEach(([ox, oy]) => {
-                const spx = p.x + ox * pixelSize;
-                const spy = p.y + oy * pixelSize;
-                const subSolid = (spy + 0.45 < 0) && (Math.abs(spx) < 0.7);
-                if (!subSolid) {
+                const sx = x + ox * pixelSize;
+                const sy = y + oy * pixelSize;
+                if (this.prismSDF(sx, sy) >= 0) {
                     r += colBg.r; g += colBg.g; b += colBg.b;
-                } else if (spx < 0) {
+                } else if (sx < 0) {
                     r += colLeft.r; g += colLeft.g; b += colLeft.b;
                 } else {
                     r += colRight.r; g += colRight.g; b += colRight.b;
@@ -180,38 +194,31 @@ export class ComparisonView {
             return { r: Math.round(r / 4), g: Math.round(g / 4), b: Math.round(b / 4) };
         }
 
+        // Smooth silhouette occlusion within one pixel cone radius
+        const silOcc = MathSDF.clamp(0.5 - dEdge / pixelSize, 0.0, 1.0);
+        if (silOcc <= 0.001) return colBg;
+
         if (mode === 'ctss') {
-            // CTSS smooths the silhouette, but DOES NOT resolve the internal crease
-            // Silhouette coverage:
-            const distToSil = Math.abs(dSilhouette);
-            const silCoverage = MathSDF.clamp((distToSil / pixelSize), 0, 1);
-
-            // Crease is still 1-bit binary!
-            const facetColor = dCrease < 0 ? colLeft : colRight;
-
-            // Blend silhouette smoothly with background, but leave crease aliased
+            // Silhouette is anti-aliased by CTSS cone coverage, but internal crease remains 1-bit binary!
+            const facet = dCrease < 0 ? colLeft : colRight;
             return {
-                r: Math.round(MathSDF.lerp(facetColor.r, colBg.r, silCoverage)),
-                g: Math.round(MathSDF.lerp(facetColor.g, colBg.g, silCoverage)),
-                b: Math.round(MathSDF.lerp(facetColor.b, colBg.b, silCoverage))
+                r: Math.round(MathSDF.lerp(colBg.r, facet.r, silOcc)),
+                g: Math.round(MathSDF.lerp(colBg.g, facet.g, silOcc)),
+                b: Math.round(MathSDF.lerp(colBg.b, facet.b, silOcc))
             };
         }
 
         if (mode === 'ctss_ser') {
-            // CTSS + SER: Both the silhouette AND the internal crease are analytically resolved
-            const distToSil = Math.abs(dSilhouette);
-            const silCoverage = MathSDF.clamp((distToSil / pixelSize), 0, 1);
-
-            // Analytical two-plane coverage across the subpixel cone footprint
-            const creaseCoverage = MathSDF.clamp((dCrease / (pixelSize * 1.2) + 0.5), 0, 1);
-            const facetR = MathSDF.lerp(colLeft.r, colRight.r, creaseCoverage);
-            const facetG = MathSDF.lerp(colLeft.g, colRight.g, creaseCoverage);
-            const facetB = MathSDF.lerp(colLeft.b, colRight.b, creaseCoverage);
+            // Both outer silhouette AND internal ridge crease are resolved analytically!
+            const creaseT = MathSDF.clamp(0.5 + dCrease / pixelSize, 0.0, 1.0);
+            const facetR = MathSDF.lerp(colLeft.r, colRight.r, creaseT);
+            const facetG = MathSDF.lerp(colLeft.g, colRight.g, creaseT);
+            const facetB = MathSDF.lerp(colLeft.b, colRight.b, creaseT);
 
             return {
-                r: Math.round(MathSDF.lerp(facetR, colBg.r, silCoverage)),
-                g: Math.round(MathSDF.lerp(facetG, colBg.g, silCoverage)),
-                b: Math.round(MathSDF.lerp(facetB, colBg.b, silCoverage))
+                r: Math.round(MathSDF.lerp(colBg.r, facetR, silOcc)),
+                g: Math.round(MathSDF.lerp(colBg.g, facetG, silOcc)),
+                b: Math.round(MathSDF.lerp(colBg.b, facetB, silOcc))
             };
         }
 

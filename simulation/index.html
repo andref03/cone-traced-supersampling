@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CTSS + SER: Simulação Interativa do Algoritmo de Antialiasing</title>
+    <title>CTSS + SER + K-Bitmasks: Interactive Pipeline Guide</title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -11,40 +11,139 @@
     <!-- Header Navigation -->
     <header>
         <div class="logo-group">
-            <h1>Cone-Traced Supersampling + SER</h1>
-            <p>Simulação Interativa do Algoritmo de Antialiasing para SDFs (TVCG 2023)</p>
+            <h1>Cone-Traced Supersampling + SER + K-Bitmasks</h1>
+            <p>Interactive Visual Guide to SDF Raymarching, Subpixel Antialiasing &amp; Order-Independent Transparency</p>
         </div>
 
         <nav class="tab-nav">
-            <button class="tab-btn active" data-tab="stage-sphere">
-                <span>1.</span> Sphere Tracing & Aliasing
+            <button class="tab-btn active" data-tab="stage-sdf">
+                <span>1.</span> SDF &amp; CSG Lab
+            </button>
+            <button class="tab-btn" data-tab="stage-sphere">
+                <span>2.</span> Sphere Tracing
             </button>
             <button class="tab-btn" data-tab="stage-ctss">
-                <span>2.</span> Cone Tracing (CTSS)
+                <span>3.</span> Cone Tracing (CTSS)
             </button>
             <button class="tab-btn" data-tab="stage-ser">
-                <span>3.</span> Subpixel Edge Resolve (SER)
+                <span>4.</span> Edge Resolve (SER)
+            </button>
+            <button class="tab-btn" data-tab="stage-transparency">
+                <span>5.</span> K-Masks Transparency
             </button>
             <button class="tab-btn" data-tab="stage-comparison">
-                <span>4.</span> Matriz Comparativa
+                <span>6.</span> 4-Way Matrix
             </button>
         </nav>
     </header>
 
+    <!-- Whole-Pipeline Mental Model Strip -->
+    <div class="pipeline-strip">
+        <div class="pipeline-track">
+            <button class="pipe-node active" data-tab="stage-sdf">
+                <span class="pipe-step-num">1</span>
+                <span>Implicit Field <em>f(p)</em></span>
+            </button>
+            <span class="pipe-arrow">→</span>
+            <button class="pipe-node" data-tab="stage-sphere">
+                <span class="pipe-step-num">2</span>
+                <span>Safe Steps <em>t += d</em></span>
+            </button>
+            <span class="pipe-arrow">→</span>
+            <button class="pipe-node" data-tab="stage-ctss">
+                <span class="pipe-step-num">3</span>
+                <span>Pixel Cone + 32b Mask</span>
+            </button>
+            <span class="pipe-arrow">→</span>
+            <button class="pipe-node" data-tab="stage-ser">
+                <span class="pipe-step-num">4</span>
+                <span>SER Crease Split <em>ξ</em></span>
+            </button>
+            <span class="pipe-arrow">→</span>
+            <button class="pipe-node" data-tab="stage-transparency">
+                <span class="pipe-step-num">5</span>
+                <span><em>K</em>-Masks OIT Stack</span>
+            </button>
+            <span class="pipe-arrow">→</span>
+            <button class="pipe-node" data-tab="stage-comparison">
+                <span class="pipe-step-num">6</span>
+                <span>SSAA-Grade Output</span>
+            </button>
+        </div>
+    </div>
+
     <!-- Main Workspace -->
     <main class="app-layout">
-        
-        <!-- Left: Stage Visualizers -->
+
+        <!-- Left: Stage Visualizers & Educational Cards -->
         <section class="stage-container">
-            
-            <!-- STAGE 1: SPHERE TRACING & ALIASING -->
-            <article class="stage-panel active" id="stage-sphere">
+
+            <!-- STAGE 1: SDF & CSG FUNDAMENTALS -->
+            <article class="stage-panel active" id="stage-sdf">
                 <div class="stage-header">
                     <div>
-                        <h2>1. O Fundamento: Sphere Tracing (Hart 1996) e a Causa do Serrilhado</h2>
-                        <p>O raio dá passos iguais à distância máxima segura (esferas amarelas). Por ser uma linha fina 1D, gera decisões binárias (hit/miss), causando escadinha nos pixels.</p>
+                        <h2>1. The Foundation: Signed Distance Fields (SDFs) &amp; CSG Operations</h2>
+                        <p>Unlike polygon meshes made of triangles, implicit geometry defines every surface as a pure distance function <strong>f(p) = 0</strong>. Blue contour rings show positive distance in open air; crimson interior marks negative distance inside the solid.</p>
                     </div>
-                    <span class="badge">1 RAIO / PIXEL</span>
+                    <span class="badge">IMPLICIT GEOMETRY</span>
+                </div>
+
+                <div class="canvas-wrapper">
+                    <canvas id="canvas-sdf" width="760" height="400"></canvas>
+                </div>
+
+                <div class="playback-bar">
+                    <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 600;">
+                        Interactive Field Probe
+                    </span>
+                    <span class="playback-hint">
+                        Drag <strong>Probe p</strong> (gold), <strong>Circle A</strong> (blue), or <strong>Box B</strong> (purple) anywhere on the canvas.
+                    </span>
+                </div>
+
+                <div class="edu-grid">
+                    <div class="edu-card">
+                        <h3><span>💡</span> Concept &amp; Intuition</h3>
+                        <p>A Signed Distance Field answers one question for any point <strong>p</strong>: <em>"How far is the closest surface, and am I inside or outside?"</em></p>
+                        <ul>
+                            <li><strong>Unbounding Circle:</strong> The yellow ring of radius |d| contains <em>zero geometry</em> — a ray can safely jump this entire distance without overshooting.</li>
+                            <li><strong>CSG Magic:</strong> Merging, carving, or melting objects requires no mesh boolean math — just simple per-point formulas. Try switching CSG ops on the right!</li>
+                        </ul>
+                    </div>
+                    <div class="edu-card math">
+                        <h3><span>📐</span> Mathematical Rules</h3>
+                        <div class="math-box">f(p) &gt; 0  ⇒  Outside (empty air)
+f(p) = 0  ⇒  On surface boundary
+f(p) &lt; 0  ⇒  Inside solid interior
+
+Union:        min(dA, dB)
+Intersection: max(dA, dB)
+Subtraction:  max(dA, -dB)
+Normal:       ∇f(p) = ∂f/∂(x,y,z)</div>
+                    </div>
+                    <div class="edu-card shader">
+                        <h3><span>💻</span> Shader Mapping</h3>
+                        <div class="code-snippet">float sdSphere(vec3 p, float s) {
+  return length(p) - s;
+}
+vec2 opU(vec2 d1, vec2 d2) {
+  return (d1.x &lt; d2.x) ? d1 : d2;
+}
+// Surface normal via tetrahedron:
+vec3 calcNormal(vec3 pos) { ... }</div>
+                        <span class="code-ref">See opU (line 118), sdSphere (line 133), calcNormal (line 617) in cpp/shaders/ctss.frag</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- STAGE 2: SPHERE TRACING & ALIASING -->
+            <article class="stage-panel" id="stage-sphere">
+                <div class="stage-header">
+                    <div>
+                        <h2>2. Classical Sphere Tracing (Hart 1996) &amp; Why Aliasing Happens</h2>
+                        <p>To find where a ray hits an SDF, we repeatedly step forward by the exact safe radius <strong>d = f(p)</strong>. Because each ray is an infinitely thin 1D line, decisions are strictly binary (Hit or Miss), slicing silhouettes into jagged staircases.</p>
+                    </div>
+                    <span class="badge amber">1 RAY / PIXEL</span>
                 </div>
 
                 <div class="canvas-wrapper">
@@ -52,21 +151,52 @@
                 </div>
 
                 <div class="playback-bar">
-                    <button class="btn btn-primary" id="s1-btn-play">⏸ Pausar</button>
-                    <button class="btn" id="s1-btn-step-bwd">⏮ Passo Anterior</button>
-                    <button class="btn" id="s1-btn-step-fwd">Passo Seguinte ⏭</button>
-                    <span style="font-size: 0.8rem; color: var(--text-secondary); margin-left: auto;">
-                        💡 <em>Dica: Arraste a Origem (azul) ou Alvo (roxo) com o mouse.</em>
+                    <button class="btn btn-primary" id="s1-btn-play">⏸ Pause</button>
+                    <button class="btn" id="s1-btn-step-bwd">⏮ Step Back</button>
+                    <button class="btn" id="s1-btn-step-fwd">Next Step ⏭</button>
+                    <span class="playback-hint">
+                        Drag <strong>Ray Origin (ro)</strong> or <strong>Direction Target</strong> near a silhouette edge to see binary Hit/Miss snapping.
                     </span>
+                </div>
+
+                <div class="edu-grid">
+                    <div class="edu-card">
+                        <h3><span>💡</span> Why SSAA Hurts SDFs</h3>
+                        <p>In rasterization, anti-aliasing a triangle edge is cheap. In raymarching, casting <strong>4× or 16× SSAA</strong> means tracing 4 to 16 separate rays per pixel, each taking dozens of expensive SDF steps.</p>
+                        <ul>
+                            <li>Toggle <strong>4× Brute-Force SSAA</strong> on the right and compare total SDF evaluations in the top-right sensor box!</li>
+                        </ul>
+                    </div>
+                    <div class="edu-card math">
+                        <h3><span>📐</span> Sphere Tracing Recurrence</h3>
+                        <div class="math-box">p₀ = ro
+t₀ = t_min
+dᵢ = f(ro + tᵢ · rd)
+tᵢ₊₁ = tᵢ + mult · dᵢ
+
+Stop when:
+  dᵢ &lt; ε  ⇒ HIT (100% covered)
+  tᵢ &gt; Tmax ⇒ MISS (0% covered)</div>
+                    </div>
+                    <div class="edu-card shader">
+                        <h3><span>💻</span> Shader Mapping</h3>
+                        <div class="code-snippet">float stepSize = h.x * STEP_MULT;
+// Check axis vs surface:
+float occ = (1.0 - h.x / coneRad) * 0.5;
+if (OCCLUSION_HARD &lt; occ) {
+  hitId = h.y; hit = true; break;
+}</div>
+                        <span class="code-ref">See sphereTraceBaseline (line 869) &amp; u_aa_factor loop (line 1205) in cpp/shaders/ctss.frag</span>
+                    </div>
                 </div>
             </article>
 
-            <!-- STAGE 2: CONE TRACING & 32-BIT BITMASK (CTSS) -->
+            <!-- STAGE 3: CONE TRACING & 32-BIT VISIBILITY BITMASK -->
             <article class="stage-panel" id="stage-ctss">
                 <div class="stage-header">
                     <div>
-                        <h2>2. A Inovação do CTSS: Feixe Cônico e Máscara de Visibilidade de 32 Bits</h2>
-                        <p>O raio é alargado num cone (r = t · tan θ). Silhuetas geram "Soft Hits" e preenchem uma máscara subpixel de 32 bits (A-Buffer), acumulando cobertura ao longo do mesmo raio.</p>
+                        <h2>3. Cone-Traced Supersampling (CTSS) &amp; 32-Bit Subpixel Bitmasks</h2>
+                        <p>Instead of an infinitely thin ray, CTSS traces a <strong>single volumetric cone</strong> widening with distance (<strong>Rc = t · tan θ</strong>). Grazing hits encode subpixel edge coverage into a single 32-bit integer mask without extra rays.</p>
                     </div>
                     <span class="badge">1 CONE / PIXEL</span>
                 </div>
@@ -81,21 +211,52 @@
                 </div>
 
                 <div class="playback-bar">
-                    <button class="btn btn-primary" id="s2-btn-play">⏸ Pausar</button>
-                    <span style="font-size: 0.8rem; color: var(--text-secondary); margin-left: auto;">
-                        💡 <em>O cone não para no contorno; ele registra amostras e penetra a profundidade.</em>
+                    <button class="btn btn-primary" id="s2-btn-play">⏸ Pause</button>
+                    <button class="btn" id="s2-btn-reset">⏭ Jump to End</button>
+                    <span class="playback-hint">
+                        Drag <strong>Cone Apex (ro)</strong> or <strong>Target</strong> to graze the smooth neck! The cone captures Soft Hits and keeps marching.
                     </span>
+                </div>
+
+                <div class="edu-grid">
+                    <div class="edu-card">
+                        <h3><span>💡</span> How One Cone Replaces 32 Rays</h3>
+                        <p>When a surface passes inside radius <strong>Rc</strong>, the signed distance <strong>d</strong> measures how deeply the cone penetrates the object.</p>
+                        <ul>
+                            <li>The 2D surface normal projects a cutting half-plane across a 32-bit disk (4+6+6+6+6+4 layout).</li>
+                            <li>Multiple silhouettes in depth combine with fast bitwise ops: <code>maskNew &amp; ~accumMask</code>!</li>
+                        </ul>
+                    </div>
+                    <div class="edu-card math">
+                        <h3><span>📐</span> Cone Occlusion &amp; Mask Bits</h3>
+                        <div class="math-box">Rc(t) = t · tan θ
+occlusion = clamp((1 - d / Rc) · 0.5, 0, 1)
+
+Soft Hit: occlusion &gt; 0.0 (edge graze)
+Hard Hit: occlusion &gt; 0.5 (axis inside)
+Full Hit: occlusion &gt; 0.99 (stop ray)
+
+weight = popcount(mask_i) / 32.0</div>
+                    </div>
+                    <div class="edu-card shader">
+                        <h3><span>💻</span> Shader Mapping</h3>
+                        <div class="code-snippet">int visCrt = getVisibilityMask(occ, nor2d);
+visCrt &amp;= ~visibilityMask;
+visibilityMask |= visCrt;
+weight = float(bitCount(uint(visCrt))) / 32.0;</div>
+                        <span class="code-ref">See getVisibilityMask (line 771) &amp; renderCTSS (line 905) in cpp/shaders/ctss.frag</span>
+                    </div>
                 </div>
             </article>
 
-            <!-- STAGE 3: SUBPIXEL EDGE RECONSTRUCTION (SER) -->
+            <!-- STAGE 4: SUBPIXEL EDGE RECONSTRUCTION (SER) -->
             <article class="stage-panel" id="stage-ser">
                 <div class="stage-header">
                     <div>
-                        <h2>3. O Arremate: SER (Subpixel Edge Reconstruction) para Quinas Internas</h2>
-                        <p>Quando o cone acerta uma quina viva de frente, o CTSS tem um "ponto cego". O SER detecta a quina via normais de escala dupla e resolve analiticamente o corte dos 2 planos.</p>
+                        <h2>4. Subpixel Edge Reconstruction (SER): Fixing Sharp Internal Creases</h2>
+                        <p>CTSS assumes each hit surface is locally flat inside the pixel cone. At sharp cube edges or creases inside an object, a 100%-occluded cone sees only one facet and misses the other! SER solves this analytically.</p>
                     </div>
-                    <span class="badge">RESOLUÇÃO ANALÍTICA</span>
+                    <span class="badge emerald">ANALYTICAL EDGE SPLIT</span>
                 </div>
 
                 <div class="canvas-wrapper">
@@ -103,20 +264,118 @@
                 </div>
 
                 <div class="playback-bar">
-                    <span style="font-size: 0.8rem; color: var(--text-secondary);">
-                        💡 <em>Arraste o ponto de amostragem azul dentro da pegada do cone para testar o cálculo de área xi.</em>
+                    <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 600;">
+                        Interactive Crease Inspector
                     </span>
+                    <span class="playback-hint">
+                        Drag the blue <strong>sample point</strong> across the sharp apex to watch SER detect the corner and compute <strong>ξ</strong>.
+                    </span>
+                </div>
+
+                <div class="edu-grid">
+                    <div class="edu-card">
+                        <h3><span>💡</span> Dual-Scale Corner Detection</h3>
+                        <p>SER compares a microscopic normal (<strong>nPrimary</strong>, h = ε) against a cone-wide normal (<strong>nLarge</strong>, h = 2·Rc):</p>
+                        <ul>
+                            <li>On flat walls, both normals align (<code>dot ≈ 1</code>) — SER skips immediately.</li>
+                            <li>Near a sharp corner, <strong>nLarge</strong> tilts toward the hidden face. SER steps along <code>searchDir</code> to grab <strong>nSecondary</strong> and intersects both tangent planes!</li>
+                        </ul>
+                    </div>
+                    <div class="edu-card math">
+                        <h3><span>📐</span> Analytical 2-Plane Intersection</h3>
+                        <div class="math-box">Detect if: dot(n1, nLarge) &lt; cosMax
+       and |Δf| &gt; curvThreshold
+
+searchDir = sgn(κ) · norm(nLarge - n1)
+p₂ = p₁ + (mult · Rc) · searchDir
+
+Plane 1: y = a₁x + b₁
+Plane 2: y = a₂x + b₂
+Crease:  ξ = (b₁ - b₂) / (a₂ - a₁)
+Split:   w₁ = clamp(ξ/Rc + 1, 0, 2) / 2</div>
+                    </div>
+                    <div class="edu-card shader">
+                        <h3><span>💻</span> Shader Mapping</h3>
+                        <div class="code-snippet">vec4 nL = calcNormalH4(pos, 2.0 * Rc);
+if (dot(n1, nL.xyz) &lt; MAX &amp;&amp; abs(nL.w) &gt; EPS) {
+  float occ = resolve_primary_edge_visibility(
+    n1, n2, h1.x, h2.x, rd, dir, Rc);
+}</div>
+                        <span class="code-ref">See calcNormalH4 (line 621), resolve_primary_edge_visibility (line 829) &amp; SER (line 1017) in ctss.frag</span>
+                    </div>
                 </div>
             </article>
 
-            <!-- STAGE 4: COMPARISON MATRIX -->
+            <!-- STAGE 5: ORDER-INDEPENDENT TRANSPARENCY (K-BITMASKS) -->
+            <article class="stage-panel" id="stage-transparency">
+                <div class="stage-header">
+                    <div>
+                        <h2>5. Order-Independent Transparency via K-Bitmasks (TVCG 2023)</h2>
+                        <p>Instead of sorting transparent fragments or storing linked A-buffers in VRAM, we extend CTSS from 1 visibility integer to an array of <strong>K 32-bit bitmasks (k_masks[K])</strong>, enabling multi-layer transparency + AA in one pass.</p>
+                    </div>
+                    <span class="badge emerald">K × 32 SUBPIXEL SLOTS</span>
+                </div>
+
+                <div class="canvas-trans-grid">
+                    <div class="canvas-wrapper">
+                        <canvas id="canvas-trans" width="480" height="420"></canvas>
+                    </div>
+                    <div class="canvas-wrapper">
+                        <canvas id="canvas-kbitmasks" width="280" height="420"></canvas>
+                    </div>
+                </div>
+
+                <div class="playback-bar">
+                    <button class="btn btn-primary" id="s4-btn-play">⏸ Pause</button>
+                    <button class="btn" id="s4-btn-complete">⏭ Inspect Full Ray</button>
+                    <span class="playback-hint">
+                        Drag <strong>ro</strong> or <strong>Aim</strong> vertically to graze overlapping silhouettes + opaque red sphere behind!
+                    </span>
+                </div>
+
+                <div class="edu-grid">
+                    <div class="edu-card">
+                        <h3><span>💡</span> Ray Continuation + Slot Claiming</h3>
+                        <p>When a cone reaches full hit on a transparent layer, <code>querySDF()</code> flags that ID as already visited so the ray jumps clean out and continues forward to hit the next layer!</p>
+                        <ul>
+                            <li>Each layer claims <strong>L = round(α · K)</strong> unoccupied bitmask layers out of K total slots — uniting opacity and subpixel geometry in pure bit ops.</li>
+                        </ul>
+                    </div>
+                    <div class="edu-card math">
+                        <h3><span>📐</span> Non-Binary Bitmask Allocation</h3>
+                        <div class="math-box">L = max(1, round(α · K))   [layers claimed]
+
+For l = 0 .. L-1:
+  Find first mask k with open bits:
+    avail = geomMask &amp; ~k_masks[k]
+    k_masks[k] |= avail
+    addedBits += popcount(avail)
+
+weight_sample = addedBits / (K · 32)</div>
+                    </div>
+                    <div class="edu-card shader">
+                        <h3><span>💻</span> Shader Mapping</h3>
+                        <div class="code-snippet">int k_masks[8] = int[8](0,0,0,0,0,0,0,0);
+int L = max(1, int(round(alpha * float(K))));
+for (int l=0; l&lt;L; l++) {
+  for (int k=0; k&lt;K; k++) {
+    int avail = visMask &amp; (~k_masks[k]);
+    if (avail != 0) { k_masks[k] |= avail; break; }
+  }
+}</div>
+                        <span class="code-ref">See querySDF (line 497), loop continuation (line 965), &amp; k_masks (line 1089) in ctss.frag</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- STAGE 6: COMPARISON MATRIX -->
             <article class="stage-panel" id="stage-comparison">
                 <div class="stage-header">
                     <div>
-                        <h2>4. Matriz Comparativa em Tempo Real: No AA vs SSAA vs CTSS vs CTSS+SER</h2>
-                        <p>Visualização ampliada do sensor em grade de pixels discretos. Observe como o CTSS sozinho resolve silhuetas, mas precisa do SER para eliminar o serrilhado da quina interna.</p>
+                        <h2>6. Real-Time 4-Way Comparison: From Aliasing to Full CTSS + SER</h2>
+                        <p>Magnified pixel-grid inspector stressing both an <strong>outer tilted silhouette</strong> and an <strong>internal sharp ridge crease</strong> simultaneously. Watch how each stage of the pipeline contributes to the final image quality.</p>
                     </div>
-                    <span class="badge">INTERATIVO 60 FPS</span>
+                    <span class="badge">LIVE PIXEL GRID</span>
                 </div>
 
                 <div class="canvas-wrapper">
@@ -124,26 +383,103 @@
                 </div>
 
                 <div class="playback-bar">
-                    <span style="font-size: 0.8rem; color: var(--text-secondary);">
-                        💡 <em>Arraste o mouse horizontalmente sobre os quadrantes para rotacionar o objeto em tempo real.</em>
+                    <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 600;">
+                        Interactive Matrix
                     </span>
+                    <span class="playback-hint">
+                        Drag horizontally across the quadrants to rotate the prism manually and inspect diagonal staircase vs analytical smoothing.
+                    </span>
+                </div>
+
+                <div class="edu-grid">
+                    <div class="edu-card">
+                        <h3><span>💡</span> Reading the 4 Quadrants</h3>
+                        <ul>
+                            <li><strong>Top-Left (No AA):</strong> Classic sphere tracing glitches visibly on every pixel boundary.</li>
+                            <li><strong>Top-Right (4× SSAA):</strong> Brute force improves edges but costs 4× to 16× ray evaluations.</li>
+                            <li><strong>Bottom-Left (CTSS Only):</strong> Smooth outer silhouette with 1 cone — jagged internal ridge!</li>
+                            <li><strong>Bottom-Right (CTSS+SER):</strong> Both outer edge AND internal crease resolved in 1 ray.</li>
+                        </ul>
+                    </div>
+                    <div class="edu-card math">
+                        <h3><span>📐</span> Quality vs Compute Scaling</h3>
+                        <div class="math-box">1 spp Baseline:  ~1× cost | Heavy Aliasing
+2×2 SSAA (4spp): ~4× cost | Moderate AA
+4×4 SSAA (16spp):~16× cost| High Quality
+CTSS + SER (1spp): ~1.3× cost | 16–32× Subpixel AA</div>
+                    </div>
+                    <div class="edu-card shader">
+                        <h3><span>💻</span> Real GPU Verification</h3>
+                        <p>You can toggle these exact modes interactively inside the compiled C++ OpenGL viewer:</p>
+                        <div class="code-snippet">./bin/ctss_glfw --scene 1   # Primitives
+# Hotkeys:
+#  [C] Toggle CTSS  | [E] Toggle SER
+#  [1/2/3] SSAA 1x / 2x2 / 4x4</div>
+                    </div>
                 </div>
             </article>
 
         </section>
 
-        <!-- Right: Parameters & Tooltip Inspector -->
+        <!-- Right: Parameters & Technical Tooltip Inspector -->
         <aside class="sidebar">
-            
-            <!-- Controls Card -->
+
             <div class="sidebar-card">
-                <h3><span>⚙️</span> Parâmetros da Simulação</h3>
+                <h3><span>⚙️</span> Stage Parameters</h3>
 
                 <!-- STAGE 1 PARAMS -->
-                <div class="params-group active" data-group="stage-sphere">
+                <div class="params-group active" data-group="stage-sdf">
+                    <div class="param-control" data-param-key="csgOp">
+                        <div class="param-header">
+                            <label>CSG Combination Mode</label>
+                            <span class="param-val">f(A, B)</span>
+                        </div>
+                        <div class="csg-op-group">
+                            <button class="csg-op-btn" data-op="union">Union min(A,B)</button>
+                            <button class="csg-op-btn" data-op="intersect">Intersect max(A,B)</button>
+                            <button class="csg-op-btn" data-op="subtract">Subtract max(A,-B)</button>
+                            <button class="csg-op-btn active" data-op="smooth">Smooth Blend</button>
+                        </div>
+                    </div>
+
+                    <div class="param-control" data-param-key="smoothK">
+                        <div class="param-header">
+                            <label for="s0-smooth-k">Smooth Blend Radius (k)</label>
+                            <span class="param-val" id="s0-smooth-k-val">36 px</span>
+                        </div>
+                        <input type="range" id="s0-smooth-k" min="4" max="80" step="2" value="36">
+                        <span class="param-desc-short">Polynomial smooth-min blending factor</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="isolineStep">
+                        <div class="param-header">
+                            <label for="s0-isoline-step">Contour Isoline Spacing</label>
+                            <span class="param-val" id="s0-isoline-step-val">20 px</span>
+                        </div>
+                        <input type="range" id="s0-isoline-step" min="10" max="44" step="2" value="20">
+                        <span class="param-desc-short">Distance between constant-d rings</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="showField">
+                        <div class="toggle-wrapper">
+                            <input type="checkbox" id="s0-toggle-field" checked>
+                            <label for="s0-toggle-field">Show Signed Distance Heatmap</label>
+                        </div>
+                    </div>
+
+                    <div class="param-control" data-param-key="showProbeCircle">
+                        <div class="toggle-wrapper">
+                            <input type="checkbox" id="s0-toggle-probe" checked>
+                            <label for="s0-toggle-probe">Show Unbounding Circle &amp; Normal ∇f</label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STAGE 2 PARAMS -->
+                <div class="params-group" data-group="stage-sphere">
                     <div class="param-control" data-param-key="stepSizeMult">
                         <div class="param-header">
-                            <label for="s1-step-size">Multiplicador do Passo</label>
+                            <label for="s1-step-size">Step Size Multiplier</label>
                             <span class="param-val" id="s1-step-size-val">1.00</span>
                         </div>
                         <input type="range" id="s1-step-size" min="0.2" max="1.0" step="0.05" value="1.0">
@@ -153,125 +489,205 @@
                     <div class="param-control" data-param-key="enableSSAA">
                         <div class="toggle-wrapper">
                             <input type="checkbox" id="s1-toggle-ssaa">
-                            <label for="s1-toggle-ssaa">Mostrar Raios 4x SSAA (Força Bruta)</label>
+                            <label for="s1-toggle-ssaa">Show Brute-Force 4× SSAA Rays</label>
                         </div>
-                        <span class="param-desc-short">Dispara múltiplos raios paralelos convencionais</span>
-                    </div>
-                </div>
-
-                <!-- STAGE 2 PARAMS -->
-                <div class="params-group" data-group="stage-ctss">
-                    <div class="param-control" data-param-key="tanTheta">
-                        <div class="param-header">
-                            <label for="s2-tan-theta">Abertura do Cone (tan θ)</label>
-                            <span class="param-val" id="s2-tan-theta-val">0.065</span>
-                        </div>
-                        <input type="range" id="s2-tan-theta" min="0.02" max="0.15" step="0.005" value="0.065">
-                        <span class="param-desc-short">Raio do feixe cônico r(t) = t · tan θ</span>
-                    </div>
-
-                    <div class="param-control" data-param-key="occlusionSoft">
-                        <div class="param-header">
-                            <label for="s2-occ-soft">Limiar Soft Hit (Silhueta)</label>
-                            <span class="param-val" id="s2-occ-soft-val">0.00</span>
-                        </div>
-                        <input type="range" id="s2-occ-soft" min="0.0" max="0.3" step="0.02" value="0.0">
-                        <span class="param-desc-short">OCCLUSION_SOFT (início da amostragem)</span>
-                    </div>
-
-                    <div class="param-control" data-param-key="occlusionHard">
-                        <div class="param-header">
-                            <label for="s2-occ-hard">Limiar Hard Hit (Corpo)</label>
-                            <span class="param-val" id="s2-occ-hard-val">0.50</span>
-                        </div>
-                        <input type="range" id="s2-occ-hard" min="0.3" max="0.7" step="0.05" value="0.5">
-                        <span class="param-desc-short">OCCLUSION_HARD (eixo central atingido)</span>
-                    </div>
-
-                    <div class="param-control" data-param-key="occlusionStop">
-                        <div class="param-header">
-                            <label for="s2-occ-stop">Limiar de Parada (Full Hit)</label>
-                            <span class="param-val" id="s2-occ-stop-val">0.99</span>
-                        </div>
-                        <input type="range" id="s2-occ-stop" min="0.5" max="0.99" step="0.05" value="0.99">
-                        <span class="param-desc-short">OCCLUSION_STOP (0.5=Relaxed, 0.99=Full CTSS)</span>
+                        <span class="param-desc-short">Casts 4 offset needle rays per pixel</span>
                     </div>
                 </div>
 
                 <!-- STAGE 3 PARAMS -->
-                <div class="params-group" data-group="stage-ser">
-                    <div class="param-control" data-param-key="creaseAngleDeg">
+                <div class="params-group" data-group="stage-ctss">
+                    <div class="param-control" data-param-key="tanTheta">
                         <div class="param-header">
-                            <label for="s3-crease-angle">Ângulo da Quina (Graus)</label>
-                            <span class="param-val" id="s3-crease-angle-val">55°</span>
+                            <label for="s2-tan-theta">Cone Opening Angle (tan θ)</label>
+                            <span class="param-val" id="s2-tan-theta-val">0.065</span>
                         </div>
-                        <input type="range" id="s3-crease-angle" min="20" max="90" step="5" value="55">
-                        <span class="param-desc-short">Inclinação diedro entre as faces da aresta</span>
+                        <input type="range" id="s2-tan-theta" min="0.025" max="0.14" step="0.005" value="0.065">
+                        <span class="param-desc-short">Cone radius growth Rc(t) = t · tan θ</span>
                     </div>
 
-                    <div class="param-control" data-param-key="cosSimMax">
+                    <div class="param-control" data-param-key="occlusionSoft">
                         <div class="param-header">
-                            <label for="s3-cossim-max">Limiar de Sim. de Normais</label>
-                            <span class="param-val" id="s3-cossim-max-val">0.999</span>
+                            <label for="s2-occ-soft">Soft Hit Entry (OCCLUSION_SOFT)</label>
+                            <span class="param-val" id="s2-occ-soft-val">0.00</span>
                         </div>
-                        <input type="range" id="s3-cossim-max" min="0.85" max="0.999" step="0.005" value="0.999">
-                        <span class="param-desc-short">_SUBPIXEL_EDGE_RESOLVE_COSSIM_THRESHOLD_MAX</span>
+                        <input type="range" id="s2-occ-soft" min="0.0" max="0.3" step="0.02" value="0.0">
+                        <span class="param-desc-short">Minimum grazing coverage to record sample</span>
                     </div>
 
-                    <div class="param-control" data-param-key="coneMultCos">
+                    <div class="param-control" data-param-key="occlusionHard">
                         <div class="param-header">
-                            <label for="s3-cone-cos">Escala Normal Macro (h=mult·Rc)</label>
-                            <span class="param-val" id="s3-cone-cos-val">2.0x</span>
+                            <label for="s2-occ-hard">Hard Hit Centerline (OCCLUSION_HARD)</label>
+                            <span class="param-val" id="s2-occ-hard-val">0.50</span>
                         </div>
-                        <input type="range" id="s3-cone-cos" min="1.0" max="4.0" step="0.2" value="2.0">
-                        <span class="param-desc-short">_SUBPIXEL_EDGE_RESOLVE_CONE_MULT_COS</span>
+                        <input type="range" id="s2-occ-hard" min="0.3" max="0.7" step="0.05" value="0.5">
+                        <span class="param-desc-short">Center axis intersects geometry (d ≤ 0)</span>
                     </div>
 
-                    <div class="param-control" data-param-key="coneMult">
+                    <div class="param-control" data-param-key="occlusionStop">
                         <div class="param-header">
-                            <label for="s3-cone-mult">Distância de Busca do Plano</label>
-                            <span class="param-val" id="s3-cone-mult-val">1.0x</span>
+                            <label for="s2-occ-stop">Full Hit Stop (OCCLUSION_STOP)</label>
+                            <span class="param-val" id="s2-occ-stop-val">0.99</span>
                         </div>
-                        <input type="range" id="s3-cone-mult" min="0.4" max="2.0" step="0.1" value="1.0">
-                        <span class="param-desc-short">_SUBPIXEL_EDGE_RESOLVE_CONE_MULT</span>
+                        <input type="range" id="s2-occ-stop" min="0.5" max="0.99" step="0.01" value="0.99">
+                        <span class="param-desc-short">0.50 = Relaxed CTSS | 0.99 = Full CTSS</span>
                     </div>
                 </div>
 
                 <!-- STAGE 4 PARAMS -->
+                <div class="params-group" data-group="stage-ser">
+                    <div class="param-control" data-param-key="creaseAngleDeg">
+                        <div class="param-header">
+                            <label for="s3-crease-angle">Crease Apex Angle</label>
+                            <span class="param-val" id="s3-crease-angle-val">55°</span>
+                        </div>
+                        <input type="range" id="s3-crease-angle" min="25" max="85" step="5" value="55">
+                        <span class="param-desc-short">Sharpness of corner between facets</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="cosSimMax">
+                        <div class="param-header">
+                            <label for="s3-cossim-max">Normal Similarity Threshold</label>
+                            <span class="param-val" id="s3-cossim-max-val">0.999</span>
+                        </div>
+                        <input type="range" id="s3-cossim-max" min="0.85" max="0.999" step="0.005" value="0.999">
+                        <span class="param-desc-short">SER_COSSIM_THRESHOLD_MAX</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="coneMultCos">
+                        <div class="param-header">
+                            <label for="s3-cone-cos">Macro Normal Scale (h = mult·Rc)</label>
+                            <span class="param-val" id="s3-cone-cos-val">2.0×</span>
+                        </div>
+                        <input type="range" id="s3-cone-cos" min="1.0" max="4.0" step="0.2" value="2.0">
+                        <span class="param-desc-short">SER_CONE_MULT_COS</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="coneMult">
+                        <div class="param-header">
+                            <label for="s3-cone-mult">Secondary Plane Search Mult</label>
+                            <span class="param-val" id="s3-cone-mult-val">1.0×</span>
+                        </div>
+                        <input type="range" id="s3-cone-mult" min="0.4" max="2.0" step="0.1" value="1.0">
+                        <span class="param-desc-short">SER_CONE_MULT</span>
+                    </div>
+                </div>
+
+                <!-- STAGE 5 PARAMS: K-BITMASKS -->
+                <div class="params-group" data-group="stage-transparency">
+                    <div class="param-control" data-param-key="transK">
+                        <div class="param-header">
+                            <label for="s4-k-masks">Bitmask Count K (u_transparency_k)</label>
+                            <span class="param-val" id="s4-k-masks-val">4 (128 bits)</span>
+                        </div>
+                        <input type="range" id="s4-k-masks" min="2" max="8" step="1" value="4">
+                        <span class="param-desc-short">Depth slots in k_masks[8] (K = 2..8)</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="alpha1">
+                        <div class="param-header">
+                            <label for="s4-alpha-1"><span class="layer-dot" style="background:#f59e0b"></span> Layer 1 Amber α₁</label>
+                            <span class="param-val" id="s4-alpha-1-val">0.50</span>
+                        </div>
+                        <input type="range" id="s4-alpha-1" min="0.05" max="0.95" step="0.05" value="0.50">
+                        <span class="param-desc-short">ID 102 Front Transparent Slab</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="alpha2">
+                        <div class="param-header">
+                            <label for="s4-alpha-2"><span class="layer-dot" style="background:#06b6d4"></span> Layer 2 Cyan α₂</label>
+                            <span class="param-val" id="s4-alpha-2-val">0.45</span>
+                        </div>
+                        <input type="range" id="s4-alpha-2" min="0.05" max="0.95" step="0.05" value="0.45">
+                        <span class="param-desc-short">ID 101 Middle Transparent Sphere</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="alpha3">
+                        <div class="param-header">
+                            <label for="s4-alpha-3"><span class="layer-dot" style="background:#ec4899"></span> Layer 3 Magenta α₃</label>
+                            <span class="param-val" id="s4-alpha-3-val">0.40</span>
+                        </div>
+                        <input type="range" id="s4-alpha-3" min="0.05" max="0.95" step="0.05" value="0.40">
+                        <span class="param-desc-short">ID 103 Back Transparent Slab</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="showTransLayers">
+                        <div class="param-header">
+                            <label>Toggle Transparent Layers</label>
+                            <span class="param-val">querySDF</span>
+                        </div>
+                        <div class="toggle-stack">
+                            <div class="toggle-wrapper">
+                                <input type="checkbox" id="s4-show-l1" checked>
+                                <label for="s4-show-l1" style="font-size:0.78rem">Show Layer 1 (Amber ID 102)</label>
+                            </div>
+                            <div class="toggle-wrapper">
+                                <input type="checkbox" id="s4-show-l2" checked>
+                                <label for="s4-show-l2" style="font-size:0.78rem">Show Layer 2 (Cyan ID 101)</label>
+                            </div>
+                            <div class="toggle-wrapper">
+                                <input type="checkbox" id="s4-show-l3" checked>
+                                <label for="s4-show-l3" style="font-size:0.78rem">Show Layer 3 (Magenta ID 103)</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STAGE 6 PARAMS: COMPARISON MATRIX -->
                 <div class="params-group" data-group="stage-comparison">
-                    <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
-                        Esta matriz sintetiza as 4 variações lado a lado em tempo real.
-                        <br><br>
-                        <strong>Arraste o mouse horizontalmente</strong> sobre a grade para inspecionar o comportamento das quinas e silhuetas sob movimento contínuo.
-                    </p>
+                    <div class="param-control" data-param-key="compRes">
+                        <div class="param-header">
+                            <label for="s5-tile-res">Virtual Pixel Grid Resolution</label>
+                            <span class="param-val" id="s5-tile-res-val">56×56</span>
+                        </div>
+                        <input type="range" id="s5-tile-res" min="28" max="96" step="4" value="56">
+                        <span class="param-desc-short">Discrete pixels per quadrant (magnified)</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="compSpeed">
+                        <div class="param-header">
+                            <label for="s5-rot-speed">Auto-Rotation Speed</label>
+                            <span class="param-val" id="s5-rot-speed-val">0.3×</span>
+                        </div>
+                        <input type="range" id="s5-rot-speed" min="0.0" max="2.0" step="0.1" value="0.3">
+                        <span class="param-desc-short">Set 0.0× to freeze and drag manually</span>
+                    </div>
+
+                    <div class="param-control" data-param-key="compGrid">
+                        <div class="toggle-wrapper">
+                            <input type="checkbox" id="s5-toggle-grid">
+                            <label for="s5-toggle-grid">Overlay Pixel Grid Lines</label>
+                        </div>
+                        <span class="param-desc-short">Reveals individual discrete pixel boundaries</span>
+                    </div>
                 </div>
             </div>
 
             <!-- Interactive Tooltip Inspector Card -->
             <div class="tooltip-inspector visible" id="param-tooltip-card">
                 <div class="tooltip-header">
-                    <h4 id="tooltip-title">Passe o mouse sobre qualquer parâmetro</h4>
-                    <span class="code-badge" id="tooltip-code">INSPETOR TÉCNICO INTERATIVO</span>
+                    <h4 id="tooltip-title">Hover over any parameter</h4>
+                    <span class="code-badge" id="tooltip-code">INTERACTIVE SHADER INSPECTOR</span>
                 </div>
 
                 <div>
-                    <div class="section-label">O que é / Definição Matemática:</div>
+                    <div class="section-label">Definition &amp; Role:</div>
                     <div class="section-text" id="tooltip-desc">
-                        Passe o cursor sobre os controles à esquerda para inspecionar exatamente o que cada parâmetro do artigo representa e como ele afeta os cálculos do shader.
+                        Move your cursor over any parameter above to inspect how it works mathematically and where it lives in ctss.frag.
                     </div>
                 </div>
 
                 <div>
-                    <div class="section-label">Efeito na Animação:</div>
+                    <div class="section-label">Effect in Simulation:</div>
                     <div class="section-text anim-highlight" id="tooltip-anim">
-                        Mostra visualmente no canvas as alterações geométricas em tempo real.
+                        Updates the real-time geometry, cone footprint, and subpixel masks above.
                     </div>
                 </div>
 
                 <div>
-                    <div class="section-label">Reflexo no Resultado Final:</div>
+                    <div class="section-label">Impact on Final Render:</div>
                     <div class="section-text result-highlight" id="tooltip-result">
-                        Explica a influência na qualidade de imagem (nitidez, desfoque) e no custo computacional de renderização.
+                        Explains the trade-off between visual edge quality, transparency fidelity, and GPU frame time.
                     </div>
                 </div>
             </div>
@@ -282,11 +698,11 @@
 
     <!-- Footer -->
     <footer>
-        Baseado no artigo <em>"Cone-Traced Supersampling with Subpixel Edge Reconstruction"</em> (TVCG 2023) |
-        Repositório local: <a href="file:///home/rafael/Work/ComputacaoGrafica/cone-traced-supersampling">cone-traced-supersampling</a>
+        Interactive companion to <em>"Cone-Traced Supersampling with Subpixel Edge Reconstruction"</em> (TVCG 2023) &amp; K-Bitmasks OIT |
+        C++ / OpenGL 4.3 Implementation: <a href="../cpp/README.md">cpp/README.md</a> &amp; <a href="../cpp/shaders/ctss.frag">cpp/shaders/ctss.frag</a>
     </footer>
 
-    <!-- App Script (Bundled for direct file:// and localhost compatibility) -->
+    <!-- Bundled App Script (direct file:// and localhost compatible) -->
     <script src="js/bundle.js"></script>
 </body>
 </html>

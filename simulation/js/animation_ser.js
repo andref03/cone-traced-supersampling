@@ -1,6 +1,6 @@
 /**
  * animation_ser.js
- * Stage 3: Subpixel Edge Reconstruction (SER) & Analytical Two-Plane Intersection
+ * Stage 4: Subpixel Edge Reconstruction (SER) & Analytical Two-Plane Intersection
  */
 
 import { MathSDF } from './math_sdf.js';
@@ -12,23 +12,21 @@ export class SERAnimation {
         this.isPlaying = true;
         this.animTime = 0;
 
-        // SER Parameters matching render_defs.cginc
+        // SER Parameters matching cpp/shaders/ctss.frag
         this.params = {
-            coneMultCos: 2.0,            // _SUBPIXEL_EDGE_RESOLVE_CONE_MULT_COS (Macro normal scale)
-            cosSimMax: 0.999,            // _SUBPIXEL_EDGE_RESOLVE_COSSIM_THRESHOLD_MAX
-            curvatureThreshold: 0.0001,  // _SUBPIXEL_EDGE_RESOLVE_CURVATURE_THRESHOLD
-            coneMult: 1.0,               // _SUBPIXEL_EDGE_RESOLVE_CONE_MULT (Search distance)
-            creaseAngleDeg: 55,          // Interactive angle of the sharp corner
+            coneMultCos: 2.0,            // SER_CONE_MULT_COS (Macro normal scale)
+            cosSimMax: 0.999,            // SER_COSSIM_THRESHOLD_MAX
+            curvatureThreshold: 0.00001, // SER_CURVATURE_THRESHOLD
+            coneMult: 1.0,               // SER_CONE_MULT (Search distance)
+            creaseAngleDeg: 55,          // Interactive angle of sharp corner
             coneRadius: 38,              // Subpixel cone footprint radius in pixels
             showNormals: true,
             showTwoPlanes: true,
             showMathOverlay: true
         };
 
-        // Center apex of the crease
-        this.apex = { x: 320, y: 170 };
-        // Primary sample point on the left facet
-        this.samplePos = { x: 305, y: 190 };
+        this.apex = { x: 265, y: 155 };
+        this.samplePos = { x: 245, y: 170 };
         this.isDraggingSample = false;
 
         this.setupEvents();
@@ -53,7 +51,13 @@ export class SERAnimation {
 
         this.canvas.addEventListener('mousedown', (e) => {
             const p = getPos(e);
-            if (Math.hypot(p.x - this.samplePos.x, p.y - this.samplePos.y) < 18) {
+            if (Math.hypot(p.x - this.samplePos.x, p.y - this.samplePos.y) < 22) {
+                this.isDraggingSample = true;
+            } else if (p.x < this.canvas.width - 280) {
+                this.samplePos = {
+                    x: MathSDF.clamp(p.x, this.apex.x - 85, this.apex.x + 85),
+                    y: MathSDF.clamp(p.y, this.apex.y - 25, this.apex.y + 85)
+                };
                 this.isDraggingSample = true;
             }
         });
@@ -61,10 +65,9 @@ export class SERAnimation {
         window.addEventListener('mousemove', (e) => {
             if (!this.isDraggingSample) return;
             const p = getPos(e);
-            // Constrain sample near apex
             this.samplePos = {
-                x: MathSDF.clamp(p.x, this.apex.x - 70, this.apex.x + 70),
-                y: MathSDF.clamp(p.y, this.apex.y + 5, this.apex.y + 60)
+                x: MathSDF.clamp(p.x, this.apex.x - 85, this.apex.x + 85),
+                y: MathSDF.clamp(p.y, this.apex.y - 25, this.apex.y + 85)
             };
         });
 
@@ -95,10 +98,10 @@ export class SERAnimation {
         const angleRad = (this.params.creaseAngleDeg * Math.PI) / 180;
         const customParams = { apex: this.apex, angle: angleRad };
 
-        // 2. Draw the Sharp Crease Geometry (SDF isoline)
+        // 2. Sharp Crease Geometry (Left emerald facet, Right purple facet)
         this.drawCreaseGeometry(ctx, angleRad);
 
-        // 3. Draw Subpixel Cone Footprint around sample
+        // 3. Subpixel Cone Footprint
         const rCone = this.params.coneRadius;
         ctx.beginPath();
         ctx.arc(this.samplePos.x, this.samplePos.y, rCone, 0, Math.PI * 2);
@@ -112,65 +115,56 @@ export class SERAnimation {
 
         ctx.fillStyle = '#38bdf8';
         ctx.font = '11px monospace';
-        ctx.fillText(`Subpixel Cone Footprint (r=${rCone}px)`, this.samplePos.x - rCone - 10, this.samplePos.y - rCone - 8);
+        ctx.fillText(`Subpixel Cone Footprint (Rc = ${rCone}px)`, Math.max(10, this.samplePos.x - rCone - 20), this.samplePos.y - rCone - 10);
 
-        // 4. Calculate Dual-Scale Normals & Curvature (from sdf.cginc calcNormalH4)
+        // 4. Dual-Scale Normals & Discrete Laplacian Curvature
         const hMicro = 1.0;
         const hMacro = this.params.coneMultCos * rCone;
         const { nPrimary, nLarge, curvature, cosSim } = MathSDF.calcNormalAndCurvature2D(
             this.samplePos, 'crease', hMicro, hMacro, customParams
         );
 
-        // Crease trigger criterion (from render.cginc line 432)
+        const diff = MathSDF.sub(nLarge, nPrimary);
+        const diffLen = MathSDF.length(diff);
         const hasSecondaryEdge = (cosSim < this.params.cosSimMax) &&
-                                 (Math.abs(curvature) > this.params.curvatureThreshold);
+                                 (Math.abs(curvature) > this.params.curvatureThreshold) &&
+                                 (diffLen > 1e-4);
 
         // 5. Draw Dual-Scale Normals
         if (this.params.showNormals) {
-            // Micro normal (Primary edge normal)
-            this.drawVector(ctx, this.samplePos, nPrimary, 45, '#10b981', 'nPrimary (Micro, h=ε)');
-
-            // Macro normal (Averaged over cone radius)
-            this.drawVector(ctx, this.samplePos, nLarge, 55, '#f59e0b', 'nLarge (Macro, h=2·Rc)');
+            this.drawVector(ctx, this.samplePos, nPrimary, 46, '#10b981', 'nPrimary (Micro)');
+            this.drawVector(ctx, this.samplePos, nLarge, 62, '#f59e0b', 'nLarge (Macro)');
         }
 
-        // 6. Draw Search Direction and Secondary Resolved Edge
+        // 6. Search Direction & Analytical Two-Plane Intersection
         let visibilityPrimary = 1.0;
         let xi = 0;
 
         if (hasSecondaryEdge) {
-            // Search direction: sign(curvature) * normalize(nLarge - nPrimary)
-            const diff = MathSDF.sub(nLarge, nPrimary);
-            const normDiff = MathSDF.normalize(diff);
+            const normDiff = MathSDF.scale(diff, 1.0 / diffLen);
             const signCurv = Math.sign(curvature) || 1.0;
             const searchDir = MathSDF.scale(normDiff, signCurv);
 
-            // Secondary sample position: samplePos + searchDir * coneMult * rCone
             const searchDist = this.params.coneMult * rCone;
             const resolvedPos = MathSDF.add(this.samplePos, MathSDF.scale(searchDir, searchDist));
             const nSecondary = MathSDF.calcNormal2D(resolvedPos, 'crease', hMicro, customParams);
 
-            // Draw Search Vector
             this.drawVector(ctx, this.samplePos, searchDir, searchDist, '#ec4899', 'searchDir');
 
-            // Draw Secondary Sample Point & Normal
             ctx.beginPath();
             ctx.arc(resolvedPos.x, resolvedPos.y, 5, 0, Math.PI * 2);
             ctx.fillStyle = '#ec4899';
             ctx.fill();
-            this.drawVector(ctx, resolvedPos, nSecondary, 45, '#a855f7', 'nSecondary');
+            this.drawVector(ctx, resolvedPos, nSecondary, 46, '#a855f7', 'nSecondary');
 
-            // 7. Analytical Two-Plane Line Intersection Solve (from render.cginc lines 214-253)
-            // Local 2D coordinates: x along searchDir, y along normal to searchDir
+            // Analytical 2-plane intersection in (searchDir, -rd) coordinates
             const h1 = MathSDF.sceneSDF(this.samplePos, 'crease', customParams);
             const h2 = MathSDF.sceneSDF(resolvedPos, 'crease', customParams);
 
-            // Line equations: a*x + b
-            // In local search space:
             const n1sd = MathSDF.dot(searchDir, nPrimary);
             const n2sd = MathSDF.dot(searchDir, nSecondary);
-            const n1p = { x: n1sd, y: Math.sqrt(Math.max(0, 1 - n1sd * n1sd)) };
-            const n2p = { x: n2sd, y: Math.sqrt(Math.max(0, 1 - n2sd * n2sd)) };
+            const n1p = MathSDF.normalize({ x: n1sd, y: Math.sqrt(Math.max(1e-5, 1 - n1sd * n1sd)) });
+            const n2p = MathSDF.normalize({ x: n2sd, y: Math.sqrt(Math.max(1e-5, 1 - n2sd * n2sd)) });
 
             const a1 = -n1p.x / (n1p.y || 1e-4);
             const a2 = -n2p.x / (n2p.y || 1e-4);
@@ -185,12 +179,10 @@ export class SERAnimation {
                 visibilityPrimary = MathSDF.clamp((xi / rCone + 1.0) * 0.5, 0.0, 1.0);
             }
 
-            // Draw intersecting tangent planes inside cone
             if (this.params.showTwoPlanes) {
-                this.drawTangentPlane(ctx, this.samplePos, nPrimary, rCone * 1.2, '#10b981');
-                this.drawTangentPlane(ctx, resolvedPos, nSecondary, rCone * 1.2, '#a855f7');
+                this.drawTangentPlane(ctx, this.samplePos, nPrimary, rCone * 1.3, '#10b981');
+                this.drawTangentPlane(ctx, resolvedPos, nSecondary, rCone * 1.3, '#a855f7');
 
-                // Draw intersection mark
                 const intPoint = MathSDF.add(this.samplePos, MathSDF.scale(searchDir, xi));
                 ctx.beginPath();
                 ctx.arc(intPoint.x, intPoint.y, 6, 0, Math.PI * 2);
@@ -202,20 +194,20 @@ export class SERAnimation {
 
                 ctx.fillStyle = '#fbbf24';
                 ctx.font = 'bold 11px monospace';
-                ctx.fillText(`Edge Intersection xi = ${xi.toFixed(1)}px`, intPoint.x + 8, intPoint.y - 8);
+                ctx.fillText(`Crease xi = ${xi.toFixed(1)}px`, intPoint.x + 8, intPoint.y - 8);
             }
         }
 
-        // Draw Interactive Sample Handle
+        // Primary sample handle
         ctx.beginPath();
-        ctx.arc(this.samplePos.x, this.samplePos.y, 6, 0, Math.PI * 2);
+        ctx.arc(this.samplePos.x, this.samplePos.y, 6.5, 0, Math.PI * 2);
         ctx.fillStyle = '#38bdf8';
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // 8. Math and Status Dashboard Inset
+        // 7. Analytical Dashboard Inset
         if (this.params.showMathOverlay) {
             this.drawMathDashboard(ctx, w, h, hasSecondaryEdge, cosSim, curvature, visibilityPrimary, xi);
         }
@@ -223,46 +215,69 @@ export class SERAnimation {
 
     drawCreaseGeometry(ctx, angleRad) {
         const apex = this.apex;
-        const length = 220;
+        const length = 215;
 
-        // Plane 1 endpoint (left)
         const leftEnd = {
             x: apex.x - length * Math.sin(angleRad),
             y: apex.y + length * Math.cos(angleRad)
         };
-        // Plane 2 endpoint (right)
         const rightEnd = {
             x: apex.x + length * Math.sin(angleRad),
             y: apex.y + length * Math.cos(angleRad)
         };
+        const midBottom = { x: apex.x, y: leftEnd.y };
 
-        // Solid geometry polygon fill
-        ctx.fillStyle = 'rgba(30, 41, 59, 0.75)';
+        // Left half shaded emerald-slate, Right half shaded purple-slate
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
         ctx.beginPath();
         ctx.moveTo(apex.x, apex.y);
         ctx.lineTo(leftEnd.x, leftEnd.y);
+        ctx.lineTo(midBottom.x, midBottom.y);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(168, 85, 247, 0.18)';
+        ctx.beginPath();
+        ctx.moveTo(apex.x, apex.y);
+        ctx.lineTo(midBottom.x, midBottom.y);
         ctx.lineTo(rightEnd.x, rightEnd.y);
         ctx.closePath();
         ctx.fill();
 
-        // Sharp edges
-        ctx.strokeStyle = '#f43f5e';
+        // Crease dividing seam line
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(apex.x, apex.y);
+        ctx.lineTo(midBottom.x, midBottom.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Silhouette edges
+        ctx.strokeStyle = '#10b981';
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(leftEnd.x, leftEnd.y);
         ctx.lineTo(apex.x, apex.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(apex.x, apex.y);
         ctx.lineTo(rightEnd.x, rightEnd.y);
         ctx.stroke();
 
-        // Apex marker
+        // Apex point
         ctx.beginPath();
-        ctx.arc(apex.x, apex.y, 5, 0, Math.PI * 2);
+        ctx.arc(apex.x, apex.y, 5.5, 0, Math.PI * 2);
         ctx.fillStyle = '#f43f5e';
         ctx.fill();
 
-        ctx.fillStyle = '#cbd5e1';
+        ctx.fillStyle = '#f8fafc';
         ctx.font = 'bold 12px sans-serif';
-        ctx.fillText('Sharp Crease Apex (Subpixel Feature)', apex.x - 90, apex.y - 12);
+        ctx.fillText('Sharp Crease Apex (2 Intersecting Planes)', apex.x - 115, apex.y - 16);
     }
 
     drawVector(ctx, origin, dir, length, color, label) {
@@ -274,7 +289,6 @@ export class SERAnimation {
         ctx.lineTo(dest.x, dest.y);
         ctx.stroke();
 
-        // Arrowhead
         const headLen = 7;
         const angle = Math.atan2(dest.y - origin.y, dest.x - origin.x);
         ctx.fillStyle = color;
@@ -285,7 +299,6 @@ export class SERAnimation {
         ctx.closePath();
         ctx.fill();
 
-        // Label
         ctx.fillStyle = color;
         ctx.font = '10px monospace';
         ctx.fillText(label, dest.x + 6, dest.y + 4);
@@ -307,12 +320,12 @@ export class SERAnimation {
     }
 
     drawMathDashboard(ctx, w, h, hasEdge, cosSim, curvature, visPrimary, xi) {
-        const dw = 250;
-        const dh = 180;
-        const dx = w - dw - 15;
-        const dy = 15;
+        const dw = 268;
+        const dh = 236;
+        const dx = w - dw - 14;
+        const dy = 14;
 
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
         ctx.strokeStyle = hasEdge ? '#10b981' : '#64748b';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -322,39 +335,60 @@ export class SERAnimation {
 
         ctx.fillStyle = '#f8fafc';
         ctx.font = 'bold 12px sans-serif';
-        ctx.fillText('SER Analytical Edge Resolver', dx + 12, dy + 20);
+        ctx.fillText('SER Analytical Edge Resolver', dx + 12, dy + 22);
 
         ctx.font = '11px monospace';
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText(`cos(θ) Sim:   ${cosSim.toFixed(4)}`, dx + 12, dy + 42);
-        ctx.fillText(`Curvature κ:  ${curvature.toFixed(5)}`, dx + 12, dy + 58);
+        ctx.fillText(`dot(n1, nLarge): ${cosSim.toFixed(4)}`, dx + 12, dy + 44);
+        ctx.fillText(`Laplacian κ:     ${curvature.toFixed(5)}`, dx + 12, dy + 60);
 
         ctx.fillStyle = hasEdge ? '#10b981' : '#f43f5e';
-        const status = hasEdge ? '✓ CREASE DETECTED (Trigger SER)' : '✗ FLAT SURFACE (Skip SER)';
-        ctx.fillText(status, dx + 12, dy + 80);
+        const status = hasEdge ? '✓ CREASE DETECTED (Run SER)' : '✗ SMOOTH / FLAT (Skip SER)';
+        ctx.fillText(status, dx + 12, dy + 82);
 
         if (hasEdge) {
             ctx.fillStyle = '#38bdf8';
-            ctx.fillText(`2-Plane Intersect xi: ${xi.toFixed(2)} px`, dx + 12, dy + 104);
+            ctx.fillText(`2-Plane Intersect ξ: ${xi.toFixed(2)} px`, dx + 12, dy + 106);
 
             const pctLeft = (visPrimary * 100).toFixed(1);
             const pctRight = ((1.0 - visPrimary) * 100).toFixed(1);
             ctx.fillStyle = '#10b981';
-            ctx.fillText(`Primary Facet Area:   ${pctLeft}%`, dx + 12, dy + 124);
+            ctx.fillText(`Primary Facet:   ${pctLeft}%`, dx + 12, dy + 126);
             ctx.fillStyle = '#a855f7';
-            ctx.fillText(`Secondary Facet Area: ${pctRight}%`, dx + 12, dy + 140);
+            ctx.fillText(`Secondary Facet: ${pctRight}%`, dx + 12, dy + 142);
 
-            // Area bar
+            // Split coverage bar
             ctx.fillStyle = '#1e293b';
             ctx.fillRect(dx + 12, dy + 152, dw - 24, 12);
             ctx.fillStyle = '#10b981';
             ctx.fillRect(dx + 12, dy + 152, (dw - 24) * visPrimary, 12);
             ctx.fillStyle = '#a855f7';
             ctx.fillRect(dx + 12 + (dw - 24) * visPrimary, dy + 152, (dw - 24) * (1.0 - visPrimary), 12);
+
+            // Resulting Pixel Swatch: Without SER vs With SER
+            const sy = dy + 178;
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '10px sans-serif';
+            ctx.fillText('No SER (Binary):', dx + 12, sy + 16);
+            ctx.fillStyle = '#10b981';
+            ctx.fillRect(dx + 102, sy + 2, 22, 22);
+            ctx.strokeStyle = '#475569';
+            ctx.strokeRect(dx + 102, sy + 2, 22, 22);
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillText('With SER:', dx + 138, sy + 16);
+            const br = Math.round(16 * visPrimary + 168 * (1 - visPrimary));
+            const bg = Math.round(185 * visPrimary + 85 * (1 - visPrimary));
+            const bb = Math.round(129 * visPrimary + 247 * (1 - visPrimary));
+            ctx.fillStyle = `rgb(${br}, ${bg}, ${bb})`;
+            ctx.fillRect(dx + 195, sy + 2, 22, 22);
+            ctx.strokeStyle = '#ffffff';
+            ctx.strokeRect(dx + 195, sy + 2, 22, 22);
         } else {
             ctx.fillStyle = '#64748b';
-            ctx.fillText('Normal agreement within threshold', dx + 12, dy + 110);
-            ctx.fillText('Treating pixel as single flat plane.', dx + 12, dy + 126);
+            ctx.fillText('Micro & macro normals agree.', dx + 12, dy + 112);
+            ctx.fillText('Single planar surface assumed;', dx + 12, dy + 128);
+            ctx.fillText('no analytical split needed.', dx + 12, dy + 144);
         }
     }
 }

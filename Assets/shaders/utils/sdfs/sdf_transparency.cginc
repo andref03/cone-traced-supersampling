@@ -40,18 +40,30 @@ float2 sdf_opaque(in float3 p)
     return res;
 }
 
-float2 sdf_transparent(in float3 p)
+float2 sdf_trans1(in float3 p)
 {
-    float2 res = float2(1e10, 0.0);
-
     // Glass Sphere (Cyan tint, ID = 101.0)
     float dGlassSphere = sdSphere(p - float3(-0.15, 0.42, -0.05), 0.40);
-    res = opU(res, float2(dGlassSphere, ID_TRANSPARENT_SPHERE));
+    return float2(dGlassSphere, ID_TRANSPARENT_SPHERE);
+}
 
+float2 sdf_trans2(in float3 p)
+{
     // Glass Box / Cube (Amber tint, ID = 102.0)
     float dGlassBox = sdBox(p - float3(0.32, 0.35, -0.15), float3(0.22, 0.32, 0.22));
-    res = opU(res, float2(dGlassBox, ID_TRANSPARENT_BOX));
+    return float2(dGlassBox, ID_TRANSPARENT_BOX);
+}
 
+float2 sdf_transparent(in float3 p)
+{
+    return opU(sdf_trans1(p), sdf_trans2(p));
+}
+
+float2 querySDF(in float3 p, bool skip1, bool skip2)
+{
+    float2 res = sdf_opaque(p);
+    if (!skip1) res = opU(res, sdf_trans1(p));
+    if (!skip2) res = opU(res, sdf_trans2(p));
     return res;
 }
 

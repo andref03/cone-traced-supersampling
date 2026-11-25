@@ -28,6 +28,7 @@
 
 #if SCENE != SCENE_TRANSPARENCY
 float2 sdf_opaque(in float3 p) { return sdf(p); }
+float2 querySDF(in float3 p, bool skip1, bool skip2) { return sdf(p); }
 #endif
 
 /* ---------------------------------------- */
