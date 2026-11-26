@@ -375,11 +375,21 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
                 float3 str_h = sphereTrace(ro, rd, tan_theta, CONE_BACKTRACE_SPHERE_TRACE_MAX_STEPS, tP + hP.x);
                 samples[numSamples].xy = str_h.xy; // sdf, id
 #else
-                // fallback to previous ray depth + previous SDF value (safe position)
-                float t_s = tP + hP.x;
-                samples[numSamples].t_s = t_s; // sample position
-                samples[numSamples].position = ro + rd * t_s; // sdf
-                samples[numSamples].id = hP.y; // id
+                if (!hitEntry && abs(hP.y - h.y) < 0.1)
+                {
+                    // fallback to previous ray depth + previous SDF value (safe position)
+                    float t_s = tP + hP.x;
+                    samples[numSamples].t_s = t_s; // sample position
+                    samples[numSamples].position = ro + rd * t_s; // sdf
+                    samples[numSamples].id = hP.y; // id
+                }
+                else
+                {
+                    float t_s = (h.x < 0.0) ? max(TMIN, t + h.x) : CONE_BACKTRACE_T(t, tan_theta);
+                    samples[numSamples].t_s = t_s;
+                    samples[numSamples].position = ro + rd * t_s;
+                    samples[numSamples].id = h.y;
+                }
 #endif
             }
         }
@@ -394,31 +404,30 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
             numSamples++;
         }
 
+        bool didJump = false;
         if (fullHit)
         {
             if (isTransparentSample(h.y))
             {
                 // Continuação do raio em multicamadas transparentes:
+                float transJump = max(coneRad * 1.0, 0.18);
                 if (abs(h.y - 102.0) < 0.1 && !hitTransL1)
                 {
                     hitTransL1 = true;
-                    hasHitP = false;
-                    hardHitP = false;
-                    t += max(coneRad * 2.5, 0.18);
+                    t += transJump;
+                    didJump = true;
                 }
                 else if (abs(h.y - 101.0) < 0.1 && !hitTransL2)
                 {
                     hitTransL2 = true;
-                    hasHitP = false;
-                    hardHitP = false;
-                    t += max(coneRad * 2.5, 0.18);
+                    t += transJump;
+                    didJump = true;
                 }
                 else if (abs(h.y - 103.0) < 0.1 && !hitTransL3)
                 {
                     hitTransL3 = true;
-                    hasHitP = false;
-                    hardHitP = false;
-                    t += max(coneRad * 2.5, 0.18);
+                    t += transJump;
+                    didJump = true;
                 }
                 else if (!hitTransL1)
                 {
@@ -426,39 +435,44 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
                     hitTransL1 = true;
                     hitTransL2 = true;
                     hitTransL3 = true;
-                    hasHitP = false;
-                    hardHitP = false;
-                    t += max(coneRad * 2.5, 0.10);
-                }
-                else
-                {
-                    hasFullHit = true;
-                    break;
+                    t += max(coneRad * 1.0, 0.10);
+                    didJump = true;
                 }
             }
-            else
+
+            if (!didJump)
             {
                 hasFullHit = true;
                 break;
             }
         }
 
-        // update previous h and t
-        hP = h;
-        tP = t;
+        if (didJump)
+        {
+            hasHitP = false;
+            hardHitP = false;
+            tP = t;
+            hP = float2(1e10, -1.0);
+        }
+        else
+        {
+            // update previous h and t
+            hP = h;
+            tP = t;
 
-        float step = h.x * SPHERE_TRACE_STEPSIZE_MULT;
+            float step = h.x * SPHERE_TRACE_STEPSIZE_MULT;
 
-        // increment depth along ray
+            // increment depth along ray
 #ifdef GRID_TRACE
-        // if on a grid with randomized objects (for each cell),
-        // need to cap maximum move distance to distance from the point within cell to the boundary of the cell,
-        // otherwise, the trace may miss geometry and have visual artifacts
-        float d2cell = abs(sd2dBox(opRep(p, GRID).xz, 0.5 * GRID.xz));
-        t += max(min(max(d2cell, 0.01), abs(step)), CONE_RAD_STEP_MULT * coneRad);
+            // if on a grid with randomized objects (for each cell),
+            // need to cap maximum move distance to distance from the point within cell to the boundary of the cell,
+            // otherwise, the trace may miss geometry and have visual artifacts
+            float d2cell = abs(sd2dBox(opRep(p, GRID).xz, 0.5 * GRID.xz));
+            t += max(min(max(d2cell, 0.01), abs(step)), CONE_RAD_STEP_MULT * coneRad);
 #else
-        t += max(step, CONE_RAD_STEP_MULT * coneRad); // speed up sphere tracing near hard hits (sdf ~= 0)
+            t += max(step, CONE_RAD_STEP_MULT * coneRad); // speed up sphere tracing near hard hits (sdf ~= 0)
 #endif
+        }
     }
 
 #if defined(USE_CTSS_WEIGHTED) || defined(USE_SUBPIXEL_EDGE_RESOLVE) 
@@ -638,14 +652,15 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
             int totalAddedBits = 0;
             for (int l = 0; l < L; l++)
             {
-                for (int k = 0; k < K; k++)
+                int remaining = visibilityMaskCrt;
+                for (int k = 0; k < K && remaining != 0; k++)
                 {
-                    int available = visibilityMaskCrt & (~k_masks[k]);
+                    int available = remaining & (~k_masks[k]);
                     if (available != 0)
                     {
                         k_masks[k] |= available;
                         totalAddedBits += bitCountOnes(available);
-                        break;
+                        remaining &= ~available;
                     }
                 }
             }
