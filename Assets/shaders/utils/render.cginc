@@ -315,6 +315,22 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
         bool hitExit = !hasHit && hasHitP;
         bool hardHitEntry = hardHit && !hardHitP;
 
+        // Se o hit group aberto é transparente e o passo atual atingiu um objeto opaco,
+        // encerra o sample transparente e inicia um novo sample para o opaco sem perdê-lo.
+        if (hasHit && !hitEntry && isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y))
+        {
+            samples[numSamples].t_out = CONE_BACKTRACE_T(t, tan_theta);
+            numSamples++;
+            if (numSamples >= CTSS_NUM_SAMPLES)
+            {
+                hasHitP = hasHit;
+                hardHitP = hardHit;
+                break;
+            }
+            hitEntry = true;
+            hardHitEntry = hardHit;
+        }
+
         // update previous hit 
         hasHitP = hasHit;
         hardHitP = hardHit;
@@ -392,23 +408,20 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
             if (isTransparentSample(h.y))
             {
                 // Continuação do raio em multicamadas transparentes:
-                float transJump = max(coneRad * 1.0, 0.18);
+                // querySDF já remove a camada atingida; evitar salto cego que atravesse o piso (y = 0).
                 if (abs(h.y - 102.0) < 0.1 && !hitTransL1)
                 {
                     hitTransL1 = true;
-                    t += transJump;
                     didJump = true;
                 }
                 else if (abs(h.y - 101.0) < 0.1 && !hitTransL2)
                 {
                     hitTransL2 = true;
-                    t += transJump;
                     didJump = true;
                 }
                 else if (abs(h.y - 103.0) < 0.1 && !hitTransL3)
                 {
                     hitTransL3 = true;
-                    t += transJump;
                     didJump = true;
                 }
                 else if (!hitTransL1)
@@ -417,7 +430,7 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
                     hitTransL1 = true;
                     hitTransL2 = true;
                     hitTransL3 = true;
-                    t += max(coneRad * 1.0, 0.10);
+                    t += max(coneRad * 1.0, 0.02);
                     didJump = true;
                 }
             }
@@ -614,7 +627,8 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
 
 #ifdef USE_CTSS_WEIGHTED
         // project the normal from world space to camera space
-        float2 nor2d = normalize(float2(dot(right, nor), dot(up, nor)));
+        float2 projN = float2(dot(right, nor), dot(up, nor));
+        float2 nor2d = (dot(projN, projN) > 1e-10) ? normalize(projN) : float2(0.0, 1.0);
 #ifdef USE_SUBPIXEL_EDGE_RESOLVE
         if (hasSecondaryEdge && (i == numSamples - 2)) // only the primary side (second to last sample)
             nor2d = normal2dResolvedEdge;

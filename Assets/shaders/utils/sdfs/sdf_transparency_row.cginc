@@ -63,7 +63,8 @@ float2 sdf_trans2(in float3 p)
 // 4. Camada 3 de transparência (Fundo, Z = 0.90): Painel Arredondado de Vidro Magenta
 float2 sdf_trans3(in float3 p)
 {
-    float dRoundBox = sdRoundBox(p - float3(0.0, 0.40, 0.90), float3(0.35, 0.36, 0.08), 0.05);
+    // Meia-altura real = 0.36 + 0.05 = 0.41; centro em Y = 0.41 apoia a base exatamente em Y = 0.00
+    float dRoundBox = sdRoundBox(p - float3(0.0, 0.41, 0.90), float3(0.35, 0.36, 0.08), 0.05);
     return float2(dRoundBox, ID_TRANSPARENT_MAGENTA);
 }
 

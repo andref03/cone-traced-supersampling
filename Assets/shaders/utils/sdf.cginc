@@ -68,9 +68,10 @@ float4 calcNormalH4( float3 pos, const float h ) // for function f(p)
 float3 calcNormalH( float3 pos, const float h ) // for function f(p)
 {
     const float2 k = float2(h, 0);
-    return normalize( float3(sdf(pos + k.xyy).x - sdf(pos - k.xyy).x,
-                             sdf(pos + k.yxy).x - sdf(pos - k.yxy).x,
-                             sdf(pos + k.yyx).x - sdf(pos - k.yyx).x ) );
+    float3 grad = float3(sdf(pos + k.xyy).x - sdf(pos - k.xyy).x,
+                         sdf(pos + k.yxy).x - sdf(pos - k.yxy).x,
+                         sdf(pos + k.yyx).x - sdf(pos - k.yyx).x);
+    return (dot(grad, grad) > 1e-20) ? normalize(grad) : float3(0.0, 1.0, 0.0);
 }
 #elif NORMAL_IMPL==NORMAL_IMPL_UNITY_TETRAHYDRON
 // assumes that we are computing normal at the surface boundary: sdf(pos) = 0, zero iso-surface of the SDF 

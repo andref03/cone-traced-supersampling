@@ -22,8 +22,26 @@ bool isTransparentSample(float id)
     return (_USE_TRANSPARENCY > 0.5) && (id >= 100.0 && id <= 110.0);
 }
 
+float3 code2color( const in float m )
+{
+    if (abs(m - 15.0) < 0.1) return float3(0.95, 0.15, 0.15); // Opaque Red Sphere
+    if (abs(m - 25.0) < 0.1) return float3(0.95, 0.75, 0.12); // Opaque Gold Torus
+    if (abs(m - 35.0) < 0.1) return float3(0.15, 0.40, 0.95); // Opaque Blue Box
+    if (abs(m - 101.0) < 0.1) return float3(0.18, 0.82, 0.95); // Cyan Glass
+    if (abs(m - 102.0) < 0.1) return float3(0.95, 0.55, 0.18); // Amber Glass
+    if (abs(m - 103.0) < 0.1) return float3(0.95, 0.20, 0.75); // Magenta Glass
+    return 0.2 + 0.2 * sin(m * 2. + float3(0., 1., 2.));
+}
+
+float3 transparentShadowFilter(float id, float penumbra)
+{
+    float alpha = getSampleAlpha(id);
+    float3 atten = lerp(float3(1.0, 1.0, 1.0), code2color(id), sqrt(alpha)) * (1.0 - alpha);
+    return lerp(atten, float3(1.0, 1.0, 1.0), penumbra);
+}
+
 // http://iquilezles.org/www/articles/rmshadows/rmshadows.htm
-float calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax, in float selfId)
+float3 calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax, in float selfId)
 {
     if (_USE_TRANSPARENCY < 0.5)
     {
@@ -45,7 +63,8 @@ float calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax, i
 
             if (res < 0.004 || t > tmax) break;
         }
-        return clamp(res, 0., 1.);
+        float r = clamp(res, 0., 1.);
+        return float3(r, r, r);
     }
 
     float opaqueRes = 1.;
@@ -110,10 +129,10 @@ float calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax, i
         if (t > tmax) break;
     }
 
-    float totalTrans = opaqueRes;
-    totalTrans *= lerp(1.0, transMin1, getSampleAlpha(102.0));
-    totalTrans *= lerp(1.0, transMin2, getSampleAlpha(101.0));
-    totalTrans *= lerp(1.0, transMin3, getSampleAlpha(103.0));
+    float3 totalTrans = float3(opaqueRes, opaqueRes, opaqueRes);
+    totalTrans *= transparentShadowFilter(102.0, transMin1);
+    totalTrans *= transparentShadowFilter(101.0, transMin2);
+    totalTrans *= transparentShadowFilter(103.0, transMin3);
     return clamp(totalTrans, 0., 1.);
 }
 
@@ -144,17 +163,6 @@ float checkersGradBox(in float2 p, in float2 dpdx, in float2 dpdy)
     // xor pattern
     return lerp(0.5 - 0.5 * i.x * i.y, 1., 1. - CHECKERBOX_INTENSITY);
     // return 1.;
-}
-
-float3 code2color( const in float m )
-{
-    if (abs(m - 15.0) < 0.1) return float3(0.95, 0.15, 0.15); // Opaque Red Sphere
-    if (abs(m - 25.0) < 0.1) return float3(0.95, 0.75, 0.12); // Opaque Gold Torus
-    if (abs(m - 35.0) < 0.1) return float3(0.15, 0.40, 0.95); // Opaque Blue Box
-    if (abs(m - 101.0) < 0.1) return float3(0.18, 0.82, 0.95); // Cyan Glass
-    if (abs(m - 102.0) < 0.1) return float3(0.95, 0.55, 0.18); // Amber Glass
-    if (abs(m - 103.0) < 0.1) return float3(0.95, 0.20, 0.75); // Magenta Glass
-    return 0.2 + 0.2 * sin(m * 2. + float3(0., 1., 2.));
 }
 
 float3 shadedColor(
@@ -198,12 +206,13 @@ float3 shadedColor(
     {
         float3 lig = SUN_DIR;
         float3 hal = normalize(lig - rd);
-        float dif = saturate(dot(nor, lig));
+        float ndl = saturate(dot(nor, lig));
+        float3 dif = float3(ndl, ndl, ndl);
 #ifdef USE_SUN_SDF
-        if( dif>0.0001 )
+        if( ndl>0.0001 )
             dif *= calcSoftshadow(pos, lig, MIN_SHADOW_TRACE_T, MAX_SHADOW_TRACE_T, m);
 #endif
-        float spe = pow(saturate(dot(nor, hal)), 16.);
+        float3 spe = float3(1., 1., 1.) * pow(saturate(dot(nor, hal)), 16.);
         spe *= dif;
         spe *= 0.04 + 0.96 * pow(saturate(1. - dot(hal, lig)), 5.);
         lin += col * 2.20 * dif * SUN_COLOR;
@@ -217,7 +226,7 @@ float3 shadedColor(
         float3 ref = reflect(rd, nor);
         float dif = sqrt(clamp(0.5 + 0.5 * nor.y, 0., 1.));
         dif *= occ;
-        float spe = smoothstep(-0.2, 0.2, ref.y);
+        float3 spe = float3(1., 1., 1.) * smoothstep(-0.2, 0.2, ref.y);
         spe *= dif;
         spe *= 0.04 + 0.96 * pow(clamp(1. + dot(nor, rd), 0., 1.), 5.);
         //if( spe>0.001 )
