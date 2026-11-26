@@ -35,7 +35,7 @@ float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { retu
 #elif SCENE == SCENE_TRANSPARENCY_LAYERS
 float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return sdf_query(p, hitL1, hitL2); }
 #elif SCENE == SCENE_TRANSPARENCY
-float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p); }
+float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return sdf_query(p, hitL1, hitL2); }
 #else
 float2 sdf_opaque(in float3 p) { return sdf(p); }
 float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p); }

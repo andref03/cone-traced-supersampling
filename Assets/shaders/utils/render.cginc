@@ -2,8 +2,8 @@
 #define RENDER_H
 
 #include "sdf.cginc"
-#include "shading.cginc"
 #include "render_defs.cginc"
+#include "shading.cginc"
 
 float3x3 setCamera(float3 ro, float3 ta, float cr)
 {
@@ -208,24 +208,6 @@ int bitCountOnes(int num) {
         num = num >> 1;
     }
     return count;
-}
-
-float getSampleAlpha(float id)
-{
-    if (_USE_TRANSPARENCY < 0.5)
-        return 1.0;
-    if (abs(id - 101.0) < 0.1)
-        return clamp(_TRANSPARENT_ALPHA_1, 0.05, 0.95);
-    if (abs(id - 102.0) < 0.1)
-        return clamp(_TRANSPARENT_ALPHA_2, 0.05, 0.95);
-    if (abs(id - 103.0) < 0.1)
-        return clamp(_TRANSPARENT_ALPHA_3, 0.05, 0.95);
-    return 1.0;
-}
-
-bool isTransparentSample(float id)
-{
-    return (_USE_TRANSPARENCY > 0.5) && (id >= 100.0 && id <= 110.0);
 }
 
 #ifdef USE_SUBPIXEL_EDGE_RESOLVE

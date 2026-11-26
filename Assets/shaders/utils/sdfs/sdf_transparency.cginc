@@ -40,24 +40,36 @@ float2 sdf_opaque(in float3 p)
     return res;
 }
 
-float2 sdf_transparent(in float3 p)
+float2 sdf_trans1(in float3 p)
 {
-    float2 res = float2(1e10, 0.0);
-
     // Caixa de vidro âmbar / laranja (à esquerda, sem intersecção)
     float dGlassBox = sdBox(p - float3(-0.55, 0.40, 0.0), float3(0.25, 0.38, 0.25));
-    res = opU(res, float2(dGlassBox, ID_TRANSPARENT_BOX));
+    return float2(dGlassBox, ID_TRANSPARENT_BOX);
+}
 
+float2 sdf_trans2(in float3 p)
+{
     // Esfera de vidro ciano (à direita, sem intersecção)
     float dGlassSphere = sdSphere(p - float3(0.55, 0.42, 0.0), 0.38);
-    res = opU(res, float2(dGlassSphere, ID_TRANSPARENT_SPHERE));
+    return float2(dGlassSphere, ID_TRANSPARENT_SPHERE);
+}
 
+float2 sdf_query(in float3 p, in bool hitL1, in bool hitL2)
+{
+    float2 res = sdf_opaque(p);
+    if (!hitL1) res = opU(res, sdf_trans1(p));
+    if (!hitL2) res = opU(res, sdf_trans2(p));
     return res;
+}
+
+float2 sdf_transparent(in float3 p)
+{
+    return opU(sdf_trans1(p), sdf_trans2(p));
 }
 
 float2 sdf(in float3 p)
 {
-    return opU(sdf_opaque(p), sdf_transparent(p));
+    return sdf_query(p, false, false);
 }
 
 #endif
