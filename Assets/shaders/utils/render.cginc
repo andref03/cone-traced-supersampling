@@ -270,8 +270,9 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
     bool hasHardHit = false; // ensure that only the first hard hit is sampled (for each group)
 
 #ifdef USE_CTSS_WEIGHTED
+    #define MAX_K_MASKS 16
     int visibilityMask = 0;
-    int k_masks[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    int k_masks[MAX_K_MASKS];
 #endif
 
     // previous values for hasHit, hardHit, and sdf call
@@ -615,6 +616,41 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
     }
 #endif
 
+#ifdef USE_CTSS_WEIGHTED
+    // Evaluate K dynamically by dividing 1.0 (100% opaque) by the smallest multiplicative opacity part
+    int dynamicK = clamp(_TRANSPARENCY_K, 2, MAX_K_MASKS);
+    if (_USE_TRANSPARENCY > 0.5 && numSamples > 0)
+    {
+        float transmittance = 1.0;
+        float leastOpacityPart = 1.0;
+        for (int s = 0; s < numSamples; s++)
+        {
+            float a = getSampleAlpha(samples[s].id);
+            if (a < 0.99)
+            {
+                float part = a * transmittance;
+                if (part > 0.001)
+                    leastOpacityPart = min(leastOpacityPart, part);
+                transmittance *= (1.0 - a);
+            }
+            else
+            {
+                if (transmittance > 0.001)
+                    leastOpacityPart = min(leastOpacityPart, transmittance);
+                transmittance = 0.0;
+            }
+        }
+        if (transmittance > 0.001)
+            leastOpacityPart = min(leastOpacityPart, transmittance);
+
+        dynamicK = clamp((int)ceil(1.0 / max(leastOpacityPart, 1.0 / (float)MAX_K_MASKS) - 1e-5), 2, MAX_K_MASKS);
+    }
+    for (int kz = 0; kz < dynamicK; kz++)
+    {
+        k_masks[kz] = 0;
+    }
+#endif
+
     // compute shading samples
     for (int i = 0; i < numSamples; i++)
     {
@@ -640,27 +676,27 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
         float weight = 0.0;
         if (_USE_TRANSPARENCY > 0.5)
         {
-            // K-bitmasks non-binary visibility accumulation (TVCG 2023 Sec. VI)
-            int K = clamp(_TRANSPARENCY_K, 2, 8);
+            // Multiplicative K-bitmasks accumulation: each layer claims alpha of the remaining free slots per bit
             float alpha = getSampleAlpha(sample.id);
-            int L = (alpha >= 0.99) ? K : max(1, (int)round(alpha * (float)K));
-
+            int assigned = 0;
             int totalAddedBits = 0;
-            for (int l = 0; l < L; l++)
+            for (int m = 0; m < dynamicK; m++)
             {
-                int remaining = visibilityMaskCrt;
-                for (int k = 0; k < K && remaining != 0; k++)
+                int bitsAtM = (visibilityMaskCrt & (~k_masks[m])) & (~assigned);
+                if (bitsAtM != 0)
                 {
-                    int available = remaining & (~k_masks[k]);
-                    if (available != 0)
+                    assigned |= bitsAtM;
+                    int freeSlots = dynamicK - m;
+                    int L_m = (alpha >= 0.99) ? freeSlots : max(1, (int)round(alpha * (float)freeSlots));
+                    L_m = min(L_m, freeSlots);
+                    for (int j = 0; j < L_m; j++)
                     {
-                        k_masks[k] |= available;
-                        totalAddedBits += bitCountOnes(available);
-                        remaining &= ~available;
+                        k_masks[m + j] |= bitsAtM;
                     }
+                    totalAddedBits += L_m * bitCountOnes(bitsAtM);
                 }
             }
-            float visRatio = (float)totalAddedBits / (float)(K * 32);
+            float visRatio = (float)totalAddedBits / (float)(dynamicK * 32);
             weight = max(MIN_SAMPLE_WEIGHT, visRatio);
         }
         else
@@ -689,13 +725,12 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
         float bgWeight;
         if (_USE_TRANSPARENCY > 0.5)
         {
-            int K = clamp(_TRANSPARENCY_K, 2, 8);
             int totalOccupied = 0;
-            for (int k = 0; k < K; k++)
+            for (int k = 0; k < dynamicK; k++)
             {
                 totalOccupied += bitCountOnes(k_masks[k]);
             }
-            bgWeight = max(0.0, 1.0 - (float)totalOccupied / (float)(K * 32));
+            bgWeight = max(0.0, 1.0 - (float)totalOccupied / (float)(dynamicK * 32));
         }
         else
         {

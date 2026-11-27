@@ -33,3 +33,10 @@ Thumbs.db
 # Crashlytics
 crashlytics-build.properties
 /Cone-Traced.pdf
+
+# C++ GLFW runner build & artifacts
+/cpp/bin/
+/cpp/build/
+/cpp/vendor/
+/cpp/*.ppm
+/cpp/*.csv

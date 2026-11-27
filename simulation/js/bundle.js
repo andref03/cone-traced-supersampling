@@ -185,19 +185,43 @@ const MathSDF = {
     },
 
     /**
-     * K-Bitmasks Non-Binary Visibility Accumulator (from TVCG 2023 Sec. VI)
+     * Evaluate K dynamically by dividing 1.0 (100% opaque) by the smallest multiplicative opacity part
+     */
+    evaluateDynamicK(alphas, maxK = 16) {
+        let transmittance = 1.0;
+        let leastOpacityPart = 1.0;
+        for (const a of alphas) {
+            if (a < 0.99) {
+                const part = a * transmittance;
+                if (part > 0.001) leastOpacityPart = Math.min(leastOpacityPart, part);
+                transmittance *= (1.0 - a);
+            } else {
+                if (transmittance > 0.001) leastOpacityPart = Math.min(leastOpacityPart, transmittance);
+                transmittance = 0.0;
+            }
+        }
+        if (transmittance > 0.001) leastOpacityPart = Math.min(leastOpacityPart, transmittance);
+        return Math.min(maxK, Math.max(2, Math.ceil(1.0 / Math.max(leastOpacityPart, 1.0 / maxK) - 1e-5)));
+    },
+
+    /**
+     * Multiplicative K-Bitmasks Visibility Accumulator
+     * Each layer claims alpha of the remaining free slots per subpixel bit.
      */
     accumulateKBitmasks(kMasks, geomMask, alpha, K = 4) {
-        const L = alpha >= 0.99 ? K : Math.max(1, Math.round(alpha * K));
+        let assigned = 0;
         let addedBits = 0;
-        for (let l = 0; l < L; l++) {
-            for (let k = 0; k < K; k++) {
-                const available = (geomMask & ~kMasks[k]) >>> 0;
-                if (available !== 0) {
-                    kMasks[k] = (kMasks[k] | available) >>> 0;
-                    addedBits += this.bitCountOnes(available);
-                    break;
+        for (let m = 0; m < K; m++) {
+            const bitsAtM = ((geomMask & ~kMasks[m]) & ~assigned) >>> 0;
+            if (bitsAtM !== 0) {
+                assigned = (assigned | bitsAtM) >>> 0;
+                const freeSlots = K - m;
+                let L_m = alpha >= 0.99 ? freeSlots : Math.max(1, Math.round(alpha * freeSlots));
+                L_m = Math.min(L_m, freeSlots);
+                for (let j = 0; j < L_m; j++) {
+                    kMasks[m + j] = (kMasks[m + j] | bitsAtM) >>> 0;
                 }
+                addedBits += L_m * this.bitCountOnes(bitsAtM);
             }
         }
         return addedBits / (K * 32);
