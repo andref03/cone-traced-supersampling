@@ -85,8 +85,8 @@ namespace shaders
             activePresetIdx = presets.Length - 3; // New: InvSDF + DynK + Colored (or CTSS+SER on opaque)
             if (isTransp)
             {
-                comparePairAIdx = Mathf.Min(4, presets.Length - 1);
-                comparePairBIdx = Mathf.Max(0, presets.Length - 3);
+                comparePairAIdx = Mathf.Min(6, presets.Length - 1); // Jump(0.18) + Break
+                comparePairBIdx = Mathf.Max(0, presets.Length - 3); // InvSDF + DynMult
             }
             else
             {
@@ -131,13 +131,6 @@ namespace shaders
         void Update()
         {
             if (benchmark != null && benchmark.IsRunning) return;
-
-            if (Input.GetMouseButton(0))
-            {
-                var pos = Input.mousePosition;
-                this.mousePos = new Vector4(1f - pos.x / Screen.width, pos.y / Screen.height, 0f, 0f);
-                this.mat.SetVector("_MousePos", this.mousePos);
-            }
 
             float currentSpeed = cameraMoveSpeed;
             if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
@@ -230,7 +223,7 @@ namespace shaders
             if (idx == 3) { showTrans3 = !showTrans3; mat.SetFloat("_SHOW_TRANS_3", showTrans3 ? 1f : 0f); }
         }
 
-        private void TriggerBenchmark(bool withScreenshots, CTSSVariationPreset[] overrideList = null, int columns = 2)
+        private void TriggerBenchmark(bool withScreenshots, CTSSVariationPreset[] overrideList = null, int columns = 3)
         {
             if (benchmark == null || benchmark.IsRunning) return;
             CTSSVariationPreset[] list = overrideList ?? presets;
@@ -242,6 +235,7 @@ namespace shaders
 
         void OnGUI()
         {
+            if (benchmark != null && benchmark.HideOverlayForCapture) return;
             if (presets == null || presets.Length == 0) return;
 
             GUILayout.BeginArea(new Rect(12, 12, 340, 650), GUI.skin.box);
@@ -302,11 +296,8 @@ namespace shaders
                     customMask = (BitmaskMode)(((int)customMask + 1) % 3);
                     ApplyActiveStateToMaterial();
                 }
-                if (GUILayout.Button($"Shadow: {customShadow}"))
-                {
-                    customShadow = (ShadowMode)(((int)customShadow + 1) % 3);
-                    ApplyActiveStateToMaterial();
-                }
+                customShadow = ShadowMode.TranslucentColored;
+                GUILayout.Label("Shadow: TranslucentColored (Fixed)");
             }
 
             GUILayout.Space(6);
@@ -329,11 +320,11 @@ namespace shaders
             }
             if (GUILayout.Button("Side-by-Side Full Suite Screenshots [G]"))
             {
-                TriggerBenchmark(true, presets, 2);
+                TriggerBenchmark(true, presets, 3);
             }
             if (GUILayout.Button("Run Isolated Benchmark CSV Only [B]"))
             {
-                TriggerBenchmark(false, presets, 2);
+                TriggerBenchmark(false, presets, 3);
             }
 
             if (benchmark != null && !string.IsNullOrEmpty(benchmark.LastOutputPath))

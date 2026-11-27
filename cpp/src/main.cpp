@@ -1097,7 +1097,7 @@ private:
         for (int sc : scenes_to_run) {
             applySceneDefaults(sc, false);
             bool isTransp = isTransparencyScene(sc);
-            auto vars = buildBenchmarkVariations(isTransp, false);
+            auto vars = buildBenchmarkVariations(isTransp, true);
             std::vector<ImageRGB> panels;
             panels.reserve(vars.size());
 
@@ -1122,11 +1122,11 @@ private:
                 labeled.savePPM(fname);
                 panels.push_back(labeled);
 
-                if (v.id == "05_old_legacy_jump" || (!isTransp && v.id == "01_sphere_trace")) {
+                if (v.id == "07_jump_break" || (!isTransp && v.id == "01_sphere_trace")) {
                     oldPanel = labeled;
                     hasOld = true;
                 }
-                if (v.id == "12_new_invsdf_dynk_col" || (!isTransp && v.id == "03_ctss_ser")) {
+                if (v.id == "15_invsdf_dynk" || (!isTransp && v.id == "03_ctss_ser")) {
                     newPanel = labeled;
                     hasNew = true;
                 }
@@ -1135,7 +1135,7 @@ private:
                         << " | " << props << " -> " << fname << "\n";
             }
 
-            int cols = isTransp ? 4 : 3;
+            int cols = 3;
             ImageRGB grid = composeSideBySideGrid(panels, cols, 6);
             std::string gridName = outDir + "/s" + std::to_string(sc) + "_side_by_side.ppm";
             grid.savePPM(gridName);

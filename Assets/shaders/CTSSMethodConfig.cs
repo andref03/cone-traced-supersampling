@@ -44,15 +44,18 @@ namespace shaders
             "_CTSS_VAR_SPHERE_TRACE",
             "_CTSS_VAR_CTSS_ONLY",
             "_CTSS_VAR_CTSS_SER",
-            "_CTSS_VAR_OLD_SINGLE_SKIP",
-            "_CTSS_VAR_OLD_LEGACY_JUMP",
-            "_CTSS_VAR_ABL_SKIP_BREAK_OPQ",
-            "_CTSS_VAR_MID_SPILLOVER",
-            "_CTSS_VAR_NEW_SKIP_DYNK_COL",
-            "_CTSS_VAR_ABL_INVSDF_BREAK_OPQ",
-            "_CTSS_VAR_ABL_INVSDF_SPILL_COL",
-            "_CTSS_VAR_ABL_INVSDF_DYNK_OPQ",
-            "_CTSS_VAR_NEW_INVSDF_DYNK_COL",
+            "_CTSS_VAR_SINGLE_BREAK",
+            "_CTSS_VAR_SINGLE_SPILL",
+            "_CTSS_VAR_SINGLE_DYNK",
+            "_CTSS_VAR_JUMP_BREAK",
+            "_CTSS_VAR_JUMP_SPILL",
+            "_CTSS_VAR_JUMP_DYNK",
+            "_CTSS_VAR_SKIP_BREAK",
+            "_CTSS_VAR_SKIP_SPILL",
+            "_CTSS_VAR_SKIP_DYNK",
+            "_CTSS_VAR_INVSDF_BREAK",
+            "_CTSS_VAR_INVSDF_SPILL",
+            "_CTSS_VAR_INVSDF_DYNK",
             "_CTSS_VAR_CUSTOM"
         };
 
@@ -126,74 +129,102 @@ namespace shaders
             {
                 list.AddRange(new[]
                 {
+                    // Row 1: LegacySingle x [LegacyBreak, FixedSpillover, DynamicMult]
                     new CTSSVariationPreset
                     {
-                        name = "Old: SingleSkip + Break + OpaqueShad",
-                        keyword = "_CTSS_VAR_OLD_SINGLE_SKIP",
+                        name = "SingleSkip + Break",
+                        keyword = "_CTSS_VAR_SINGLE_BREAK",
                         useCtss = true, useSer = true, useTransparency = true,
-                        traversal = TraversalMode.LegacySingle, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.Opaque,
+                        traversal = TraversalMode.LegacySingle, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
                     new CTSSVariationPreset
                     {
-                        name = "Old: LegacyJump(0.18) + Break + OpaqueShad",
-                        keyword = "_CTSS_VAR_OLD_LEGACY_JUMP",
+                        name = "SingleSkip + Spillover",
+                        keyword = "_CTSS_VAR_SINGLE_SPILL",
                         useCtss = true, useSer = true, useTransparency = true,
-                        traversal = TraversalMode.LegacyJump, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.Opaque,
+                        traversal = TraversalMode.LegacySingle, bitmask = BitmaskMode.FixedSpillover, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
                     new CTSSVariationPreset
                     {
-                        name = "Abl: SkipMask + Break + OpaqueShad",
-                        keyword = "_CTSS_VAR_ABL_SKIP_BREAK_OPQ",
+                        name = "SingleSkip + DynMult",
+                        keyword = "_CTSS_VAR_SINGLE_DYNK",
                         useCtss = true, useSer = true, useTransparency = true,
-                        traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.Opaque,
+                        traversal = TraversalMode.LegacySingle, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    // Row 2: LegacyJump(0.18) x [LegacyBreak, FixedSpillover, DynamicMult]
+                    new CTSSVariationPreset
+                    {
+                        name = "Jump(0.18) + Break",
+                        keyword = "_CTSS_VAR_JUMP_BREAK",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.LegacyJump, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
                     new CTSSVariationPreset
                     {
-                        name = "Mid: SkipMask + FixedSpillover + ScalarShad",
-                        keyword = "_CTSS_VAR_MID_SPILLOVER",
+                        name = "Jump(0.18) + Spillover",
+                        keyword = "_CTSS_VAR_JUMP_SPILL",
                         useCtss = true, useSer = true, useTransparency = true,
-                        traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.FixedSpillover, shadow = ShadowMode.TranslucentScalar,
+                        traversal = TraversalMode.LegacyJump, bitmask = BitmaskMode.FixedSpillover, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
                     new CTSSVariationPreset
                     {
-                        name = "New: SkipMask + DynK + ColoredShad",
-                        keyword = "_CTSS_VAR_NEW_SKIP_DYNK_COL",
+                        name = "Jump(0.18) + DynMult",
+                        keyword = "_CTSS_VAR_JUMP_DYNK",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.LegacyJump, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    // Row 3: SkipMask x [LegacyBreak, FixedSpillover, DynamicMult]
+                    new CTSSVariationPreset
+                    {
+                        name = "SkipMask + Break",
+                        keyword = "_CTSS_VAR_SKIP_BREAK",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    new CTSSVariationPreset
+                    {
+                        name = "SkipMask + Spillover",
+                        keyword = "_CTSS_VAR_SKIP_SPILL",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.FixedSpillover, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    new CTSSVariationPreset
+                    {
+                        name = "SkipMask + DynMult",
+                        keyword = "_CTSS_VAR_SKIP_DYNK",
                         useCtss = true, useSer = true, useTransparency = true,
                         traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
+                    // Row 4: InverseSDF x [LegacyBreak, FixedSpillover, DynamicMult]
                     new CTSSVariationPreset
                     {
-                        name = "Abl: InvSDF + Break + OpaqueShad",
-                        keyword = "_CTSS_VAR_ABL_INVSDF_BREAK_OPQ",
+                        name = "InvSDF + Break",
+                        keyword = "_CTSS_VAR_INVSDF_BREAK",
                         useCtss = true, useSer = true, useTransparency = true,
-                        traversal = TraversalMode.InverseSdf, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.Opaque,
+                        traversal = TraversalMode.InverseSdf, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
                     new CTSSVariationPreset
                     {
-                        name = "Abl: InvSDF + FixedSpill + ColoredShad",
-                        keyword = "_CTSS_VAR_ABL_INVSDF_SPILL_COL",
+                        name = "InvSDF + Spillover",
+                        keyword = "_CTSS_VAR_INVSDF_SPILL",
                         useCtss = true, useSer = true, useTransparency = true,
                         traversal = TraversalMode.InverseSdf, bitmask = BitmaskMode.FixedSpillover, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
                     new CTSSVariationPreset
                     {
-                        name = "Abl: InvSDF + DynK + OpaqueShad",
-                        keyword = "_CTSS_VAR_ABL_INVSDF_DYNK_OPQ",
-                        useCtss = true, useSer = true, useTransparency = true,
-                        traversal = TraversalMode.InverseSdf, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.Opaque,
-                        ssaaFactor = 1
-                    },
-                    new CTSSVariationPreset
-                    {
-                        name = "New: InvSDF + DynK + ColoredShad",
-                        keyword = "_CTSS_VAR_NEW_INVSDF_DYNK_COL",
+                        name = "InvSDF + DynMult",
+                        keyword = "_CTSS_VAR_INVSDF_DYNK",
                         useCtss = true, useSer = true, useTransparency = true,
                         traversal = TraversalMode.InverseSdf, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1

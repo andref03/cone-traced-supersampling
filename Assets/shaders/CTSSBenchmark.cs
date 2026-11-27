@@ -32,6 +32,7 @@ namespace shaders
     public class CTSSBenchmark : MonoBehaviour
     {
         public bool IsRunning { get; private set; }
+        public bool HideOverlayForCapture { get; private set; }
         public string StatusMessage { get; private set; } = "Idle";
         public string LastOutputPath { get; private set; } = "";
 
@@ -122,13 +123,27 @@ namespace shaders
 
                 if (captureScreenshots)
                 {
-                    Texture2D raw = CaptureCleanRender(mat, capW, capH);
+                    Texture2D raw = null;
+                    if (!Application.isBatchMode)
+                    {
+                        HideOverlayForCapture = true;
+                        yield return new WaitForEndOfFrame();
+                        raw = ScreenCapture.CaptureScreenshotAsTexture();
+                        HideOverlayForCapture = false;
+                        capW = raw.width;
+                        capH = raw.height;
+                    }
+                    else
+                    {
+                        raw = CaptureCleanRenderFallback(mat, capW, capH);
+                    }
+
                     string[] labelLines = CTSSVariationPreset.FormatPropertyLines(
                         preset, mat, sceneName, capW, capH, st.meanMs, st.fps, st.timingSource);
 
-                    Color32 accent = preset.keyword.Contains("NEW")
+                    Color32 accent = preset.bitmask == BitmaskMode.DynamicMult
                         ? new Color32(16, 185, 129, 255)
-                        : (preset.keyword.Contains("MID") ? new Color32(56, 189, 248, 255) : new Color32(245, 158, 11, 255));
+                        : (preset.bitmask == BitmaskMode.FixedSpillover ? new Color32(56, 189, 248, 255) : new Color32(245, 158, 11, 255));
 
                     Texture2D labeled = CTSSLabelRenderer.AttachLabelHeader(raw, labelLines, accent);
                     Destroy(raw);
@@ -166,27 +181,17 @@ namespace shaders
             }
 
             restoreOriginalState?.Invoke();
+            HideOverlayForCapture = false;
             StatusMessage = $"Done -> {LastOutputPath}";
             IsRunning = false;
         }
 
-        private static Texture2D CaptureCleanRender(Material mat, int width, int height)
+        private static Texture2D CaptureCleanRenderFallback(Material mat, int width, int height)
         {
-            RenderTexture rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
+            RenderTexture rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
             RenderTexture prevActive = RenderTexture.active;
 
-            Camera cam = Camera.main;
-            if (cam != null)
-            {
-                RenderTexture prevTarget = cam.targetTexture;
-                cam.targetTexture = rt;
-                cam.Render();
-                cam.targetTexture = prevTarget;
-            }
-            else
-            {
-                Graphics.Blit(Texture2D.whiteTexture, rt, mat);
-            }
+            Graphics.Blit(Texture2D.whiteTexture, rt, mat);
 
             RenderTexture.active = rt;
             Texture2D tex = new Texture2D(width, height, TextureFormat.RGBA32, false);

@@ -92,11 +92,10 @@ To run hardware-timed benchmarks (`GL_TIME_ELAPSED` queries), each configuration
 ./bin/ctss_glfw --benchmark --headless --scene 6 --frames 10 --csv bench_results.csv
 ```
 
-Configurations evaluated (per transparency scene):
-1. **SphereTrace (1spp)** / **CTSS Only (1spp)** / **CTSS+SER (1spp)**
-2. **Old SingleSkip** (`TRAVERSAL_LEGACY_SINGLE` + `BITMASK_LEGACY_BREAK` + `SHADOW_OPAQUE`)
-3. **Old LegacyJump** (`TRAVERSAL_LEGACY_JUMP` + `BITMASK_LEGACY_BREAK` + `SHADOW_OPAQUE`)
-4. **Abl Skip+Break+Opq**, **Mid Skip+Spill+Scl**, **Skip+DynK+Col**
-5. **Abl InvSDF+Break+Opq**, **Abl InvSDF+Spill+Col**, **Abl InvSDF+DynK+Opq**
-6. **New InvSDF+DynK+Col** (`TRAVERSAL_INVERSE_SDF` + `BITMASK_DYNAMIC_MULT` + `SHADOW_TRANSLUCENT_COLOR`)
-7. **SSAA 2x2 (4spp)** / **SSAA 4x4 (16spp)**
+Configurations evaluated (`3 x X` matrix, with Shadows locked to `SHADOW_TRANSLUCENT_COLOR` across all transparency variants):
+1. **Row 0 (Baselines)**: **SphereTrace (1spp)** / **CTSS Only (1spp)** / **CTSS+SER (1spp)**
+2. **Row 1 (`SingleSkip`)**: `Break` / `Spillover` / `DynMult`
+3. **Row 2 (`Jump0.18`)**: `Break` / `Spillover` / `DynMult`
+4. **Row 3 (`SkipMask`)**: `Break` / `Spillover` / `DynMult`
+5. **Row 4 (`InvSDF`)**: `Break` / `Spillover` / `DynMult`
+6. **Row 5 (SSAA References)**: **SSAA 2x2 (4spp)** / **SSAA 4x4 (16spp)**
