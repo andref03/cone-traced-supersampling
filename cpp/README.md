@@ -42,6 +42,7 @@ make run
   * `4`: Procedural grid box city
   * `5`: Transparency Layers (2 overlapping glass layers, `K=4`)
   * `6`: Transparency Row (3 overlapping glass layers: Amber, Cyan, Magenta, `K=6`)
+* **Key `N`**: Switch to Scene 7 (`Transparency 9 Layers`: 9 overlapping glass layers `ID 101..109` via bitmask SDF tracking)
 * **Keys `7`/`J`, `8`/`K`, `9`/`L`**: Toggle individual glass layers (1: Amber, 2: Cyan, 3: Magenta) in Scene 6
 * **Key `0`**: Toggle all 3 glass layers on/off simultaneously
 * **Key `C`**: Toggle Cone-Traced Supersampling (CTSS) vs. standard Sphere Tracing

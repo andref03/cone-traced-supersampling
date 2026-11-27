@@ -10,6 +10,7 @@
 #define SCENE_GRID_BOX            4
 #define SCENE_TRANSPARENCY_LAYERS 5
 #define SCENE_TRANSPARENCY_ROW    6
+#define SCENE_TRANSPARENCY_9LAYERS 7
 
 in vec2 v_uv;
 out vec4 FragColor;
@@ -40,7 +41,7 @@ uniform int   u_zero;                 // always 0 (prevents aggressive compiler 
 /* -------------------------------------------------------------------------- */
 // CTSS / SER / Shading Parameters (matching render_defs.cginc & shading_defs.cginc)
 
-#define CTSS_NUM_SAMPLES 8
+#define CTSS_NUM_SAMPLES 16
 #define OCCLUSION_EPS    0.01
 #define OCCLUSION_SOFT   (0.0 - OCCLUSION_EPS)
 #define OCCLUSION_HARD   (0.5 - OCCLUSION_EPS)
@@ -81,7 +82,7 @@ uniform int   u_zero;                 // always 0 (prevents aggressive compiler 
 #define MIN_SHADOW_TRACE_T   0.001
 #define MAX_SHADOW_TRACE_T   5.0
 
-#if SCENE == SCENE_PRIMITIVES || SCENE == SCENE_TRANSPARENCY || SCENE == SCENE_TRANSPARENCY_LAYERS || SCENE == SCENE_TRANSPARENCY_ROW
+#if SCENE == SCENE_PRIMITIVES || SCENE == SCENE_TRANSPARENCY || SCENE == SCENE_TRANSPARENCY_LAYERS || SCENE == SCENE_TRANSPARENCY_ROW || SCENE == SCENE_TRANSPARENCY_9LAYERS
     #define FOG_FALLOFF        0.0001
     #define FOG_START_DISTANCE 1.0
     #define SUN_COLOR          vec3(1.00, 0.8, 0.60)
@@ -393,11 +394,11 @@ vec2 sdf(vec3 p) {
 }
 
 vec2 sdf_opaque(vec3 p) { return sdf(p); }
-vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
-    return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p);
+vec2 querySDFMask(vec3 p, uint skipMask) {
+    return (skipMask != 0u) ? sdf_opaque(p) : sdf(p);
 }
 
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+vec2 queryPassingMask(vec3 p, uint passMask) {
     return vec2(1e10, -1.0);
 }
 
@@ -427,22 +428,22 @@ vec2 sdf_trans2(vec3 p) {
     return vec2(sdSphere(p - vec3(0.55, 0.42, 0.0), 0.38), ID_TRANSPARENT_SPHERE);
 }
 
-vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
+vec2 querySDFMask(vec3 p, uint skipMask) {
     vec2 res = sdf_opaque(p);
-    if (!hitL1) res = opU(res, sdf_trans1(p));
-    if (!hitL2) res = opU(res, sdf_trans2(p));
+    if ((skipMask & (1u << 2u)) == 0u) res = opU(res, sdf_trans1(p));
+    if ((skipMask & (1u << 1u)) == 0u) res = opU(res, sdf_trans2(p));
     return res;
 }
 
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+vec2 queryPassingMask(vec3 p, uint passMask) {
     vec2 res = vec2(1e10, -1.0);
-    if (passL1) res = opU(res, sdf_trans1(p));
-    if (passL2) res = opU(res, sdf_trans2(p));
+    if ((passMask & (1u << 2u)) != 0u) res = opU(res, sdf_trans1(p));
+    if ((passMask & (1u << 1u)) != 0u) res = opU(res, sdf_trans2(p));
     return res;
 }
 
 vec2 sdf(vec3 p) {
-    return querySDF(p, false, false, false);
+    return querySDFMask(p, 0u);
 }
 
 #elif SCENE == SCENE_TRANSPARENCY_LAYERS
@@ -471,22 +472,22 @@ vec2 sdf_trans2(vec3 p) {
     return vec2(sdSphere(p - vec3(0.20, 0.42, 0.45), 0.38), ID_TRANSPARENT_SPHERE);
 }
 
-vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
+vec2 querySDFMask(vec3 p, uint skipMask) {
     vec2 res = sdf_opaque(p);
-    if (!hitL1) res = opU(res, sdf_trans1(p));
-    if (!hitL2) res = opU(res, sdf_trans2(p));
+    if ((skipMask & (1u << 2u)) == 0u) res = opU(res, sdf_trans1(p));
+    if ((skipMask & (1u << 1u)) == 0u) res = opU(res, sdf_trans2(p));
     return res;
 }
 
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+vec2 queryPassingMask(vec3 p, uint passMask) {
     vec2 res = vec2(1e10, -1.0);
-    if (passL1) res = opU(res, sdf_trans1(p));
-    if (passL2) res = opU(res, sdf_trans2(p));
+    if ((passMask & (1u << 2u)) != 0u) res = opU(res, sdf_trans1(p));
+    if ((passMask & (1u << 1u)) != 0u) res = opU(res, sdf_trans2(p));
     return res;
 }
 
 vec2 sdf(vec3 p) {
-    return querySDF(p, false, false, false);
+    return querySDFMask(p, 0u);
 }
 
 #elif SCENE == SCENE_TRANSPARENCY_ROW
@@ -521,24 +522,78 @@ vec2 sdf_trans3(vec3 p) {
     return vec2(sdRoundBox(p - vec3(0.0, 0.41, 0.90), vec3(0.35, 0.36, 0.08), 0.05), ID_TRANSPARENT_MAGENTA);
 }
 
-vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
+vec2 querySDFMask(vec3 p, uint skipMask) {
     vec2 res = sdf_opaque(p);
-    if (!hitL1 && u_show_trans_1) res = opU(res, sdf_trans1(p));
-    if (!hitL2 && u_show_trans_2) res = opU(res, sdf_trans2(p));
-    if (!hitL3 && u_show_trans_3) res = opU(res, sdf_trans3(p));
+    if ((skipMask & (1u << 2u)) == 0u && u_show_trans_1) res = opU(res, sdf_trans1(p));
+    if ((skipMask & (1u << 1u)) == 0u && u_show_trans_2) res = opU(res, sdf_trans2(p));
+    if ((skipMask & (1u << 3u)) == 0u && u_show_trans_3) res = opU(res, sdf_trans3(p));
     return res;
 }
 
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+vec2 queryPassingMask(vec3 p, uint passMask) {
     vec2 res = vec2(1e10, -1.0);
-    if (passL1 && u_show_trans_1) res = opU(res, sdf_trans1(p));
-    if (passL2 && u_show_trans_2) res = opU(res, sdf_trans2(p));
-    if (passL3 && u_show_trans_3) res = opU(res, sdf_trans3(p));
+    if ((passMask & (1u << 2u)) != 0u && u_show_trans_1) res = opU(res, sdf_trans1(p));
+    if ((passMask & (1u << 1u)) != 0u && u_show_trans_2) res = opU(res, sdf_trans2(p));
+    if ((passMask & (1u << 3u)) != 0u && u_show_trans_3) res = opU(res, sdf_trans3(p));
     return res;
 }
 
 vec2 sdf(vec3 p) {
-    return querySDF(p, false, false, false);
+    return querySDFMask(p, 0u);
+}
+
+#elif SCENE == SCENE_TRANSPARENCY_9LAYERS
+
+#define ID_FLOOR             0.0
+#define ID_OPAQUE_RED_SPHERE 15.0
+#define ID_OPAQUE_GOLD_TORUS 25.0
+#define ID_OPAQUE_BLUE_BOX   35.0
+
+vec2 sdf_opaque(vec3 p) {
+    vec2 res = vec2(1e10, 0.0);
+    res = opU(res, vec2(sdPlane(p, 0.0), ID_FLOOR));
+    res = opU(res, vec2(sdTorus((p - vec3(0.0, 0.42, 2.35)).xzy, vec2(0.28, 0.09)), ID_OPAQUE_GOLD_TORUS));
+    res = opU(res, vec2(sdSphere(p - vec3(-0.70, 0.42, 2.35), 0.35), ID_OPAQUE_RED_SPHERE));
+    res = opU(res, vec2(sdBox(p - vec3(0.70, 0.52, 2.35), vec3(0.18, 0.52, 0.18)), ID_OPAQUE_BLUE_BOX));
+    return res;
+}
+
+vec2 evalTransLayer9(vec3 p, int idx) {
+    float z = -1.20 + 0.35 * float(idx - 1);
+    float id = 100.0 + float(idx);
+    if (idx == 1) return vec2(sdRoundBox(p - vec3(-0.08, 0.41, z), vec3(0.40, 0.36, 0.04), 0.04), id);
+    if (idx == 2) return vec2(sdBox(p - vec3(0.06, 0.40, z), vec3(0.38, 0.38, 0.04)), id);
+    if (idx == 3) return vec2(sdSphere(p - vec3(-0.04, 0.42, z), 0.36), id);
+    if (idx == 4) return vec2(sdRoundBox(p - vec3(0.08, 0.41, z), vec3(0.37, 0.35, 0.04), 0.04), id);
+    if (idx == 5) return vec2(sdBox(p - vec3(-0.06, 0.40, z), vec3(0.39, 0.37, 0.04)), id);
+    if (idx == 6) return vec2(sdSphere(p - vec3(0.04, 0.42, z), 0.37), id);
+    if (idx == 7) return vec2(sdRoundBox(p - vec3(-0.08, 0.41, z), vec3(0.38, 0.36, 0.04), 0.04), id);
+    if (idx == 8) return vec2(sdBox(p - vec3(0.06, 0.40, z), vec3(0.37, 0.38, 0.04)), id);
+    return vec2(sdSphere(p - vec3(0.00, 0.42, z), 0.38), id);
+}
+
+vec2 querySDFMask(vec3 p, uint skipMask) {
+    vec2 res = sdf_opaque(p);
+    for (int idx = 1; idx <= 9; idx++) {
+        if ((skipMask & (1u << uint(idx))) == 0u) {
+            res = opU(res, evalTransLayer9(p, idx));
+        }
+    }
+    return res;
+}
+
+vec2 queryPassingMask(vec3 p, uint passMask) {
+    vec2 res = vec2(1e10, -1.0);
+    for (int idx = 1; idx <= 9; idx++) {
+        if ((passMask & (1u << uint(idx))) != 0u) {
+            res = opU(res, evalTransLayer9(p, idx));
+        }
+    }
+    return res;
+}
+
+vec2 sdf(vec3 p) {
+    return querySDFMask(p, 0u);
 }
 
 #elif SCENE == SCENE_SPONZA
@@ -614,15 +669,11 @@ vec2 sdf(vec3 p) {
 }
 
 vec2 sdf_opaque(vec3 p) { return sdf(p); }
-vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
-    return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p);
+vec2 querySDFMask(vec3 p, uint skipMask) {
+    return (skipMask != 0u) ? sdf_opaque(p) : sdf(p);
 }
 
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
-    return vec2(1e10, -1.0);
-}
-
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+vec2 queryPassingMask(vec3 p, uint passMask) {
     return vec2(1e10, -1.0);
 }
 
@@ -639,15 +690,11 @@ vec2 sdf(vec3 p) {
 }
 
 vec2 sdf_opaque(vec3 p) { return sdf(p); }
-vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
-    return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p);
+vec2 querySDFMask(vec3 p, uint skipMask) {
+    return (skipMask != 0u) ? sdf_opaque(p) : sdf(p);
 }
 
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
-    return vec2(1e10, -1.0);
-}
-
-vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+vec2 queryPassingMask(vec3 p, uint passMask) {
     return vec2(1e10, -1.0);
 }
 
@@ -690,17 +737,30 @@ vec4 calcNormalH4(vec3 pos, float h) {
 float getSampleAlpha(float id) {
     if (!u_use_transparency)
         return 1.0;
+#if SCENE == SCENE_TRANSPARENCY_9LAYERS
+    if (id >= 100.5 && id <= 109.5)
+        return 0.15;
+#else
     if (abs(id - 101.0) < 0.1)
         return clamp(u_transparent_alpha_1, 0.05, 0.95);
     if (abs(id - 102.0) < 0.1)
         return clamp(u_transparent_alpha_2, 0.05, 0.95);
     if (abs(id - 103.0) < 0.1)
         return clamp(u_transparent_alpha_3, 0.05, 0.95);
+#endif
     return 1.0;
 }
 
 bool isTransparentSample(float id) {
-    return u_use_transparency && (id >= 100.0 && id <= 110.0);
+    return u_use_transparency && (id >= 100.0 && id <= 131.0);
+}
+
+int transLayerIdx(float id) {
+    return clamp(int(round(id - 100.0)), 0, 31);
+}
+
+uint transLayerBit(float id) {
+    return 1u << uint(transLayerIdx(id));
 }
 
 vec3 code2color(float m) {
@@ -710,6 +770,12 @@ vec3 code2color(float m) {
     if (abs(m - 101.0) < 0.1) return vec3(0.18, 0.82, 0.95);
     if (abs(m - 102.0) < 0.1) return vec3(0.95, 0.55, 0.18);
     if (abs(m - 103.0) < 0.1) return vec3(0.95, 0.20, 0.75);
+    if (abs(m - 104.0) < 0.1) return vec3(0.20, 0.90, 0.45);
+    if (abs(m - 105.0) < 0.1) return vec3(0.60, 0.30, 0.95);
+    if (abs(m - 106.0) < 0.1) return vec3(0.98, 0.40, 0.35);
+    if (abs(m - 107.0) < 0.1) return vec3(0.25, 0.60, 0.98);
+    if (abs(m - 108.0) < 0.1) return vec3(0.65, 0.95, 0.25);
+    if (abs(m - 109.0) < 0.1) return vec3(0.98, 0.80, 0.25);
     return 0.2 + 0.2 * sin(m * 2.0 + vec3(0.0, 1.0, 2.0));
 }
 
@@ -746,34 +812,30 @@ vec3 calcSoftshadow(vec3 ro, vec3 rd, float mint, float tmax, float selfId) {
     }
 
     float opaqueRes = 1.0;
-    float transMin1 = 1.0; // ID 102
-    float transMin2 = 1.0; // ID 101
-    float transMin3 = 1.0; // ID 103
-    bool skip1 = isTransparentSample(selfId) && (abs(selfId - 102.0) < 0.1);
-    bool skip2 = isTransparentSample(selfId) && (abs(selfId - 101.0) < 0.1);
-    bool skip3 = isTransparentSample(selfId) && (abs(selfId - 103.0) < 0.1);
+    float transPen[12];
+    for (int k = 0; k < 12; k++) transPen[k] = 1.0;
+    uint touchedMask = 0u;
+    uint skipMask = isTransparentSample(selfId) ? transLayerBit(selfId) : 0u;
 
     float t = mint;
     for (int i = min(u_zero, 0); i < shadowSteps; i++) {
         vec3 p = ro + rd * t;
-        vec2 h = querySDF(p, skip1, skip2, skip3);
+        vec2 h = querySDFMask(p, skipMask);
         float s = clamp(8.0 * h.x / t, 0.0, 1.0);
         float penumbra = s * s * (3.0 - 2.0 * s);
 
         if (isTransparentSample(h.y)) {
-            if (abs(h.y - 102.0) < 0.1) {
-                transMin1 = min(transMin1, penumbra);
-                if (h.x <= 0.0) { skip1 = true; continue; }
-            } else if (abs(h.y - 101.0) < 0.1) {
-                transMin2 = min(transMin2, penumbra);
-                if (h.x <= 0.0) { skip2 = true; continue; }
-            } else if (abs(h.y - 103.0) < 0.1) {
-                transMin3 = min(transMin3, penumbra);
-                if (h.x <= 0.0) { skip3 = true; continue; }
+            int idx = transLayerIdx(h.y);
+            if (idx >= 1 && idx <= 11) {
+                uint bit = 1u << uint(idx);
+                transPen[idx] = min(transPen[idx], penumbra);
+                touchedMask |= bit;
+                if (h.x <= 0.0) {
+                    skipMask |= bit;
+                    continue;
+                }
             } else {
-                skip1 = true;
-                skip2 = true;
-                skip3 = true;
+                skipMask = 0xFFFFFFFFu;
                 t += minShadowStep;
                 continue;
             }
@@ -793,9 +855,12 @@ vec3 calcSoftshadow(vec3 ro, vec3 rd, float mint, float tmax, float selfId) {
     }
 
     vec3 totalTrans = vec3(opaqueRes);
-    totalTrans *= transparentShadowFilter(102.0, transMin1);
-    totalTrans *= transparentShadowFilter(101.0, transMin2);
-    totalTrans *= transparentShadowFilter(103.0, transMin3);
+    uint tmp = touchedMask;
+    while (tmp != 0u) {
+        int idx = findLSB(tmp);
+        tmp &= ~(1u << uint(idx));
+        totalTrans *= transparentShadowFilter(100.0 + float(idx), transPen[idx]);
+    }
     return clamp(totalTrans, 0.0, 1.0);
 }
 
@@ -1040,16 +1105,12 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     vec2 hP = vec2(0.0);
     float tP = TMIN;
     float t = TMIN;
-    bool hitTransL1 = false;
-    bool hitTransL2 = false;
-    bool hitTransL3 = false;
-    bool passTransL1 = false;
-    bool passTransL2 = false;
-    bool passTransL3 = false;
+    uint hitTransMask = 0u;
+    uint passTransMask = 0u;
 
     for (int numSteps = min(u_zero, 0); numSteps < u_max_steps && t < TMAX && numSamples < CTSS_NUM_SAMPLES; numSteps++) {
         vec3 p = ro + rd * t;
-        vec2 h = querySDF(p, hitTransL1 || passTransL1, hitTransL2 || passTransL2, hitTransL3 || passTransL3);
+        vec2 h = querySDFMask(p, hitTransMask | passTransMask);
 
         float coneRad = t * tan_theta;
         float coneOcclusion = (1.0 - h.x / coneRad) * 0.5;
@@ -1121,62 +1182,42 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 
         if (fullHit) {
             if (isTransparentSample(h.y)) {
+                uint layerBit = transLayerBit(h.y);
                 if (u_inverse_trans_march) {
-                    bool enteredLayer = false;
-                    if (abs(h.y - 102.0) < 0.1 && !hitTransL1 && !passTransL1) {
-                        passTransL1 = true;
-                        enteredLayer = true;
-                    } else if (abs(h.y - 101.0) < 0.1 && !hitTransL2 && !passTransL2) {
-                        passTransL2 = true;
-                        enteredLayer = true;
-                    } else if (abs(h.y - 103.0) < 0.1 && !hitTransL3 && !passTransL3) {
-                        passTransL3 = true;
-                        enteredLayer = true;
-                    } else if (!hitTransL1) {
-                        hitTransL1 = true;
-                        hitTransL2 = true;
-                        hitTransL3 = true;
-                        hasHitP = false;
-                        hardHitP = false;
-                        t += max(eps * 2.0, coneRad * 0.5);
-                        tP = t;
-                        hP = vec2(1e10, -1.0);
-                        continue;
-                    }
-                    if (enteredLayer) {
-                        hasHitP = false;
-                        hardHitP = false;
-                        // If we converged right at or just outside the entry border, step across by precision margin into interior
-                        if (h.x >= -eps) {
-                            t += max(eps * 2.0, h.x + eps);
+                    if ((hitTransMask & layerBit) == 0u && (passTransMask & layerBit) == 0u) {
+                        if (queryPassingMask(p, layerBit).x < 1e9) {
+                            passTransMask |= layerBit;
+                            hasHitP = false;
+                            hardHitP = false;
+                            // If we converged right at or just outside the entry border, step across by precision margin into interior
+                            if (h.x >= -eps) {
+                                t += max(eps * 2.0, h.x + eps);
+                            }
+                            tP = t;
+                            hP = vec2(1e10, -1.0);
+                            continue;
+                        } else {
+                            hitTransMask = 0xFFFFFFFFu;
+                            hasHitP = false;
+                            hardHitP = false;
+                            t += max(eps * 2.0, coneRad * 0.5);
+                            tP = t;
+                            hP = vec2(1e10, -1.0);
+                            continue;
                         }
-                        tP = t;
-                        hP = vec2(1e10, -1.0);
-                        continue;
                     } else {
                         hasFullHit = true;
                         break;
                     }
                 } else {
                     float fallbackJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 1.0, 0.02);
-                    bool didJump = false;
-                    if (abs(h.y - 102.0) < 0.1 && !hitTransL1) {
-                        hitTransL1 = true;
-                        didJump = true;
-                    } else if (abs(h.y - 101.0) < 0.1 && !hitTransL2) {
-                        hitTransL2 = true;
-                        didJump = true;
-                    } else if (abs(h.y - 103.0) < 0.1 && !hitTransL3) {
-                        hitTransL3 = true;
-                        didJump = true;
-                    } else if (!hitTransL1) {
-                        hitTransL1 = true;
-                        hitTransL2 = true;
-                        hitTransL3 = true;
-                        t += fallbackJump;
-                        didJump = true;
-                    }
-                    if (didJump) {
+                    if ((hitTransMask & layerBit) == 0u) {
+                        if (queryPassingMask(p, layerBit).x < 1e9) {
+                            hitTransMask |= layerBit;
+                        } else {
+                            hitTransMask = 0xFFFFFFFFu;
+                            t += fallbackJump;
+                        }
                         hasHitP = false;
                         hardHitP = false;
                         if (u_fix_raymarch_jump) {
@@ -1184,7 +1225,6 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                             hP = vec2(1e10, -1.0);
                             continue;
                         }
-                        // Unfixed mode falls through intentionally for comparison
                     } else {
                         hasFullHit = true;
                         break;
@@ -1206,29 +1246,27 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         float baseStep = max(stepSize, CONE_RAD_STEP_MULT * coneRad);
         #endif
 
-        if (u_inverse_trans_march && (passTransL1 || passTransL2 || passTransL3)) {
+        if (u_inverse_trans_march && passTransMask != 0u) {
             // Inverted SDF traversal inside active transparent layer(s): step by -dPass until exit border convergence
-            vec2 hPass = queryPassingTransSDF(p, passTransL1, passTransL2, passTransL3);
+            vec2 hPass = queryPassingMask(p, passTransMask);
             if (hPass.x >= -eps) {
                 // Converged at the exit border within float32 precision margin; mark exited layers done and move on
-                if (passTransL1 && queryPassingTransSDF(p, true, false, false).x >= -eps) {
-                    passTransL1 = false;
-                    hitTransL1 = true;
+                uint tmp = passTransMask;
+                while (tmp != 0u) {
+                    int bitIdx = findLSB(tmp);
+                    uint b = 1u << uint(bitIdx);
+                    tmp &= ~b;
+                    if (queryPassingMask(p, b).x >= -eps) {
+                        passTransMask &= ~b;
+                        hitTransMask |= b;
+                    }
                 }
-                if (passTransL2 && queryPassingTransSDF(p, false, true, false).x >= -eps) {
-                    passTransL2 = false;
-                    hitTransL2 = true;
-                }
-                if (passTransL3 && queryPassingTransSDF(p, false, false, true).x >= -eps) {
-                    passTransL3 = false;
-                    hitTransL3 = true;
-                }
-                if (!(passTransL1 || passTransL2 || passTransL3)) {
+                if (passTransMask == 0u) {
                     // Minimal precision-margin step across the exit border
                     t += min(baseStep, eps * 2.0);
                     continue;
                 }
-                hPass = queryPassingTransSDF(p, passTransL1, passTransL2, passTransL3);
+                hPass = queryPassingMask(p, passTransMask);
             }
             float invStep = max(-hPass.x, eps);
             float marchStep = min(baseStep, invStep);
@@ -1306,7 +1344,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     }
 
     // Visibility mask & color accumulation
-    #define MAX_K_MASKS 16
+    #define MAX_K_MASKS 32
     vec3 colorTotal = vec3(0.0);
     float weightTotal = 0.0;
     int visibilityMask = 0;
@@ -1470,6 +1508,10 @@ void main() {
     mo = u_mouse.xy + vec2(0.38, 0.22);
     ta = vec3(0.0, 0.42, 0.60);
     ro = ta + 4.6 * vec3(sin(6.28 * (mo.x + t_spin)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t_spin)));
+#elif SCENE == SCENE_TRANSPARENCY_9LAYERS
+    mo = u_mouse.xy + vec2(0.34, 0.22);
+    ta = vec3(0.0, 0.42, 0.40);
+    ro = ta + 5.8 * vec3(sin(6.28 * (mo.x + t_spin)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t_spin)));
 #endif
 
     mat3 ca = setCamera(ro, ta, 0.0);

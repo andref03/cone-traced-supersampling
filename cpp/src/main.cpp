@@ -75,6 +75,7 @@ static const char* sceneName(int id) {
         case 4: return "Grid Box";
         case 5: return "Transparency (2 Layers)";
         case 6: return "Transparency Row (3 Layers)";
+        case 7: return "Transparency 9 Layers";
         default: return "Unknown";
     }
 }
@@ -87,7 +88,8 @@ public:
     static constexpr int SCENE_GRID_BOX            = 4;
     static constexpr int SCENE_TRANSPARENCY_LAYERS = 5;
     static constexpr int SCENE_TRANSPARENCY_ROW    = 6;
-    static constexpr int NUM_SCENES                = 6;
+    static constexpr int SCENE_TRANSPARENCY_9LAYERS= 7;
+    static constexpr int NUM_SCENES                = 7;
 
     int width = 1280;
     int height = 720;
@@ -192,6 +194,10 @@ public:
                 alpha1 = 0.30f;
                 alpha2 = 0.30f;
                 alpha3 = 0.30f;
+                break;
+            case SCENE_TRANSPARENCY_9LAYERS:
+                use_transparency = true;
+                transparency_k = 8;
                 break;
             default:
                 use_transparency = false;
@@ -492,6 +498,7 @@ private:
                 case GLFW_KEY_4: app->switchScene(SCENE_GRID_BOX); break;
                 case GLFW_KEY_5: app->switchScene(SCENE_TRANSPARENCY_LAYERS); break;
                 case GLFW_KEY_6: app->switchScene(SCENE_TRANSPARENCY_ROW); break;
+                case GLFW_KEY_N: app->switchScene(SCENE_TRANSPARENCY_9LAYERS); break;
 
                 case GLFW_KEY_7:
                 case GLFW_KEY_J:
@@ -826,7 +833,8 @@ private:
         if (benchmark_all_scenes) {
             scenes_to_run = {
                 SCENE_PRIMITIVES, SCENE_TRANSPARENCY, SCENE_SPONZA,
-                SCENE_GRID_BOX, SCENE_TRANSPARENCY_LAYERS, SCENE_TRANSPARENCY_ROW
+                SCENE_GRID_BOX, SCENE_TRANSPARENCY_LAYERS, SCENE_TRANSPARENCY_ROW,
+                SCENE_TRANSPARENCY_9LAYERS
             };
         } else {
             scenes_to_run = { current_scene };
@@ -843,7 +851,8 @@ private:
             std::cout << "=====================================================================================================\n";
 
             std::vector<BenchmarkStats> results;
-            bool is_transp_scene = (sc == SCENE_TRANSPARENCY || sc == SCENE_TRANSPARENCY_LAYERS || sc == SCENE_TRANSPARENCY_ROW);
+            bool is_transp_scene = (sc == SCENE_TRANSPARENCY || sc == SCENE_TRANSPARENCY_LAYERS ||
+                                    sc == SCENE_TRANSPARENCY_ROW || sc == SCENE_TRANSPARENCY_9LAYERS);
 
             auto runStep = [&](const std::string& label, bool ctss, bool ser, int aa, bool transp) {
                 std::cout << "  Running " << std::left << std::setw(28) << label << "..." << std::flush;
@@ -1006,6 +1015,7 @@ private:
                   << "                      4: Grid Box\n"
                   << "                      5: Transparency Layers (2 Layers)\n"
                   << "                      6: Transparency Row (3 Layers)\n"
+                  << "  [N]               Switch to Scene 7: Transparency 9 Layers\n"
                   << "  [7/J, 8/K, 9/L]   Toggle Glass Layer 1 (Amber), 2 (Cyan), 3 (Magenta)\n"
                   << "  [0]               Toggle all 3 Glass Layers on/off\n"
                   << "  [C]               Toggle CTSS (Cone-Traced Supersampling)\n"
@@ -1030,8 +1040,8 @@ static void printUsage(const char* prog) {
               << "Options:\n"
               << "  --benchmark            Run automated GPU benchmark suite on launch\n"
               << "  --headless             Run offscreen via FBO without showing a window\n"
-              << "  --scene <1..6|all>     Select scene (1: Primitives, 2: Transp, 3: Sponza,\n"
-              << "                                       4: Grid Box, 5: 2-Layer Transp, 6: 3-Layer Row)\n"
+              << "  --scene <1..7|all>     Select scene (1: Primitives, 2: Transp, 3: Sponza,\n"
+              << "                                       4: Grid Box, 5: 2-Layer Transp, 6: 3-Layer Row, 7: 9-Layer)\n"
               << "  --frames <N>           Frames per benchmark configuration (default: 50)\n"
               << "  --width <W>            Render width (default: 1280)\n"
               << "  --height <H>           Render height (default: 720)\n"
