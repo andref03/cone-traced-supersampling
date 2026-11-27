@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Inverse-SDF Border-Convergence Pass-Through — Interactive Explainer</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --panel-alt: #172033;
+    --border: #26334d;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --cyan: #22d3ee;
+    --amber: #f59e0b;
+    --magenta: #ec4899;
+    --emerald: #10b981;
+    --red: #ef4444;
+    --indigo: #818cf8;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #131c31 0%, var(--bg) 60%);
+    color: var(--text);
+    line-height: 1.55;
+  }
+
+  .container {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 24px 20px 56px;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 16px;
+    margin-bottom: 22px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.75rem;
+    letter-spacing: -0.02em;
+    background: linear-gradient(90deg, #e2e8f0, var(--cyan));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .subtitle {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+
+  .badge-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .pill.active {
+    color: var(--emerald);
+    border-color: rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.1);
+  }
+
+  .grid-main {
+    display: grid;
+    grid-template-columns: 1.65fr 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+
+  @media (max-width: 980px) {
+    .grid-main { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  }
+
+  .card-header {
+    padding: 12px 16px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .card-header h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.7);
+    align-items: center;
+  }
+
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: #1e293b;
+    color: var(--text);
+    padding: 7px 12px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    transition: all 0.15s ease;
+  }
+  button:hover { background: #293548; border-color: #3b4f73; }
+  button.primary {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #fff;
+  }
+  button.primary:hover { background: #0369a1; }
+  button.mode-btn.selected {
+    background: rgba(34, 211, 238, 0.16);
+    border-color: var(--cyan);
+    color: var(--cyan);
+  }
+  button.preset-btn.selected {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: var(--emerald);
+    color: var(--emerald);
+  }
+
+  .slider-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  input[type="range"] {
+    accent-color: var(--cyan);
+    cursor: pointer;
+  }
+
+  .canvas-wrap {
+    position: relative;
+    background: #070b14;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 10px 16px;
+    font-size: 0.8rem;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
+    background: var(--panel-alt);
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    display: inline-block;
+  }
+
+  .inspector-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .phase-banner {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border-left: 4px solid var(--cyan);
+    background: rgba(34, 211, 238, 0.08);
+    font-size: 0.88rem;
+  }
+  .phase-banner.phase-approach { border-color: #38bdf8; background: rgba(56, 189, 248, 0.09); }
+  .phase-banner.phase-entry    { border-color: var(--amber); background: rgba(245, 158, 11, 0.12); }
+  .phase-banner.phase-interior { border-color: var(--emerald); background: rgba(16, 185, 129, 0.12); }
+  .phase-banner.phase-exit     { border-color: var(--magenta); background: rgba(236, 72, 153, 0.12); }
+  .phase-banner.phase-opaque   { border-color: var(--red); background: rgba(239, 68, 68, 0.12); }
+
+  .phase-title {
+    font-weight: 700;
+    font-size: 0.92rem;
+    margin-bottom: 3px;
+  }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .metric {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .metric-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  .metric-val {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.95rem;
+    font-weight: 700;
+    margin-top: 2px;
+    color: #f8fafc;
+  }
+
+  .bitmask-box {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .bit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .bit-row-label {
+    font-family: ui-monospace, monospace;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .bits {
+    display: flex;
+    gap: 6px;
+  }
+  .bit {
+    padding: 3px 8px;
+    border-radius: 5px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.76rem;
+    font-weight: 700;
+    border: 1px solid var(--border);
+    background: #0f172a;
+    color: #64748b;
+  }
+  .bit.on-pass {
+    border-color: var(--emerald);
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+  }
+  .bit.on-hit {
+    border-color: var(--amber);
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+  }
+
+  .samples-list {
+    font-family: ui-monospace, monospace;
+    font-size: 0.78rem;
+    background: #090e1a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  .sample-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 2px 0;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.15);
+  }
+  .sample-item:last-child { border-bottom: none; }
+
+  .explain-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    margin-top: 22px;
+  }
+
+  .step-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .step-num {
+    display: inline-block;
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 3px 8px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  .step-card h3 {
+    margin: 4px 0 8px;
+    font-size: 1.02rem;
+  }
+  .step-card p {
+    margin: 0 0 10px;
+    color: var(--muted);
+    font-size: 0.89rem;
+  }
+
+  pre {
+    margin: 0;
+    background: #070b14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: #cbd5e1;
+  }
+
+  .kw { color: #c084fc; }
+  .fn { color: #38bdf8; }
+  .cm { color: #64748b; }
+  .nm { color: #f59e0b; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>Inverse-SDF Border-Convergence Pass-Through</h1>
+      <p class="subtitle">
+        Interactive visualization of how a CTSS cone ray enters, traverses using negated interior SDFs (<code>-dPass</code>), converges cleanly at the exit border within float32 margin <code>&epsilon;</code>, and tracks <code>passTransMask</code> &amp; <code>hitTransMask</code>.
+      </p>
+    </div>
+    <div class="badge-row">
+      <span class="pill active">traversal.cginc / ctss.frag</span>
+      <span class="pill">floatPrecMargin &epsilon; = max(1e-5, t &middot; 1e-5)</span>
+    </div>
+  </header>
+
+  <div class="grid-main">
+    <!-- Left: Interactive Simulation Canvas -->
+    <div class="card">
+      <div class="card-header">
+        <h2>2D Raymarching Cross-Section</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="mode-btn selected" data-mode="invsdf">Inverse-SDF (New)</button>
+          <button class="mode-btn" data-mode="skipmask">SkipMask (Instant)</button>
+          <button class="mode-btn" data-mode="jump">LegacyJump (0.18)</button>
+          <button class="mode-btn" data-mode="compare">Overlay Inverse-SDF vs Jump(0.18)</button>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <button id="btnPlay" class="primary">Pause</button>
+        <button id="btnPrev">Step -1</button>
+        <button id="btnNext">Step +1</button>
+        <button id="btnReset">Reset</button>
+
+        <div style="display:flex; gap:6px; margin-left:6px; flex-wrap:wrap;">
+          <button class="preset-btn selected" data-preset="row">3-Layer Row</button>
+          <button class="preset-btn" data-preset="overlap">Overlapping Thin</button>
+          <button class="preset-btn" data-preset="grazing">Grazing Edge</button>
+        </div>
+
+        <div class="slider-group">
+          <label for="angleSlider">Ray Angle:</label>
+          <input id="angleSlider" type="range" min="-18" max="18" step="0.5" value="0" />
+          <span id="angleVal">0.0°</span>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="simCanvas" width="840" height="460"></canvas>
+      </div>
+
+      <div class="legend">
+        <div class="legend-item"><span class="swatch" style="background:rgba(56,189,248,0.65);border:1px dashed #38bdf8;"></span>Exterior SDF radius <code>h.x = querySDFMask()</code></div>
+        <div class="legend-item"><span class="swatch" style="background:rgba(16,185,129,0.55);border:2px solid #10b981;"></span>Inverted Interior SDF <code>-hPass.x</code> (distance to exit wall)</div>
+        <div class="legend-item"><span class="swatch" style="background:rgba(245,158,11,0.55);border:1px solid #f59e0b;"></span>Layer 1 (Amber) / Entry &amp; Exit &epsilon;-Zone</div>
+        <div class="legend-item"><span class="swatch" style="background:rgba(239,68,68,0.8);"></span>Opaque Target</div>
+      </div>
+    </div>
+
+    <!-- Right: Live Register & Bitmask Inspector -->
+    <div class="card">
+      <div class="card-header">
+        <h2>Shader State Inspector</h2>
+        <span id="stepBadge" class="pill">Step 0 / 0</span>
+      </div>
+      <div class="inspector-body">
+        <div id="phaseBanner" class="phase-banner phase-approach">
+          <div id="phaseTitle" class="phase-title">1. Exterior Approach</div>
+          <div id="phaseDesc">Ray steps forward by exterior SDF distance toward first transparent surface.</div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric">
+            <div class="metric-label">Ray Depth (t)</div>
+            <div id="valT" class="metric-val">0.0000</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Precision Margin (&epsilon;)</div>
+            <div id="valEps" class="metric-val">0.00001</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Exterior h.x (querySDFMask)</div>
+            <div id="valHx" class="metric-val">0.0000</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Interior -hPass.x (invStep)</div>
+            <div id="valInv" class="metric-val">—</div>
+          </div>
+        </div>
+
+        <div class="bitmask-box">
+          <div style="font-size:0.78rem; font-weight:700; text-transform:uppercase; color:var(--muted); letter-spacing:0.04em;">
+            Per-Layer Bitmasks (uint 32-bit)
+          </div>
+          <div class="bit-row">
+            <span class="bit-row-label">passTransMask</span>
+            <div id="bitsPass" class="bits">
+              <span class="bit">L1</span><span class="bit">L2</span><span class="bit">L3</span>
+            </div>
+          </div>
+          <div class="bit-row">
+            <span class="bit-row-label">hitTransMask</span>
+            <div id="bitsHit" class="bits">
+              <span class="bit">L1</span><span class="bit">L2</span><span class="bit">L3</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:0.78rem; font-weight:700; text-transform:uppercase; color:var(--muted); letter-spacing:0.04em; margin-bottom:6px;">
+            Captured CTSS Samples (<span id="sampleCount">0</span>)
+          </div>
+          <div id="samplesList" class="samples-list">
+            <div style="color:var(--muted);">No samples yet...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Formula & Implementation Breakdown -->
+  <div class="explain-grid">
+    <div class="step-card">
+      <span class="step-num" style="background:rgba(245,158,11,0.16); color:var(--amber);">Why Old Methods Break</span>
+      <h3>Blind <code>0.18</code> Jumps vs Exact SDF Geometry</h3>
+      <p>
+        In <strong>LegacyJump</strong>, hitting a glass layer blindly pushes the ray forward by
+        <code>t += max(coneRad * 2.5, 0.18)</code>. If a sheet is thicker than <code>0.18</code>, the ray stays stuck inside; if two layers are closer than <code>0.18</code>, it leaps cleanly past the second glass sheet and misses it completely!
+      </p>
+      <p>
+        <strong>Inverse-SDF</strong> never guesses a step size: inside any SDF, the signed distance <code>d</code> is strictly negative (<code>d &lt; 0</code>), so <code>-d</code> is the exact mathematical distance to the nearest boundary (the exit face).
+      </p>
+    </div>
+
+    <div class="step-card">
+      <span class="step-num" style="background:rgba(56,189,248,0.16); color:var(--cyan);">Phase 1 &amp; 2</span>
+      <h3>Precision-Margin Entry &amp; Mask Transfer</h3>
+      <p>
+        When approaching a transparent layer, exterior sphere tracing naturally shrinks <code>h.x</code> toward zero. Rather than stalling or missing due to float32 rounding, <code>h.x &lt;= eps</code> triggers <code>fullHit</code> cleanly. The layer moves into <code>passTransMask</code>, and if <code>h.x &gt;= -eps</code>, the ray steps across by <code>max(2*eps, h.x + eps)</code> strictly into the negative interior.
+      </p>
+<pre><span class="kw">if</span> (<span class="fn">isTransparentSample</span>(h.y) &amp;&amp; h.x &lt;= eps) {
+  hasHit = hardHit = fullHit = <span class="kw">true</span>;
+}
+passTransMask |= layerBit; <span class="cm">// stop treating as barrier</span>
+<span class="kw">if</span> (h.x &gt;= -eps) t += <span class="fn">max</span>(eps * <span class="nm">2.0</span>, h.x + eps);</pre>
+    </div>
+
+    <div class="step-card">
+      <span class="step-num" style="background:rgba(16,185,129,0.16); color:var(--emerald);">Phase 3</span>
+      <h3>Inverted Interior March (<code>-hPass.x</code>)</h3>
+      <p>
+        While <code>passTransMask != 0u</code>, two queries protect both correctness and safety:
+        <code>querySDFMask(p, hitTransMask | passTransMask)</code> checks <em>unvisited</em> layers &amp; opaques (<code>baseStep</code>), while <code>queryPassingMask(p, passTransMask)</code> evaluates only the glass currently being traversed (<code>hPass.x &lt; 0</code>). Taking <code>min(baseStep, max(-hPass.x, eps))</code> lets the ray take large safe steps inside thick glass yet never overshoot an overlapping layer or opaque core.
+      </p>
+<pre>hPass = <span class="fn">queryPassingMask</span>(p, passTransMask);
+<span class="kw">float</span> invStep = <span class="fn">max</span>(-hPass.x, eps); <span class="cm">// inside -&gt; positive!</span>
+t += <span class="fn">min</span>(baseStep, invStep);</pre>
+    </div>
+
+    <div class="step-card">
+      <span class="step-num" style="background:rgba(236,72,153,0.16); color:var(--magenta);">Phase 4</span>
+      <h3>Exit Border Convergence &amp; Retirement</h3>
+      <p>
+        Near the back face of the glass, <code>-hPass.x &rarr; 0</code> smoothly converges until <code>hPass.x &gt;= -eps</code>. Every active bit in <code>passTransMask</code> whose SDF reached <code>-eps</code> is transferred permanently into <code>hitTransMask</code>, and a minimal exit nudge <code>min(baseStep, 2*eps)</code> places the ray safely outside to continue toward the next layer.
+      </p>
+<pre><span class="kw">if</span> (hPass.x &gt;= -eps) {
+  passTransMask &amp;= ~b;
+  hitTransMask  |=  b; <span class="cm">// retired forever on this ray</span>
+  <span class="kw">if</span> (passTransMask == <span class="nm">0u</span>) t += <span class="fn">min</span>(baseStep, eps * <span class="nm">2.0</span>);
+}</pre>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("simCanvas");
+  const ctx = canvas.getContext("2d");
+
+  // World coordinate system: x in [0, 6.2], y in [-1.65, 1.65]
+  const WORLD = { xMin: 0.0, xMax: 6.2, yMin: -1.65, yMax: 1.65 };
+
+  function toPx(wx, wy) {
+    const x = ((wx - WORLD.xMin) / (WORLD.xMax - WORLD.xMin)) * canvas.width;
+    const y = ((WORLD.yMax - wy) / (WORLD.yMax - WORLD.yMin)) * canvas.height;
+    return [x, y];
+  }
+  function scaleLen(d) {
+    return (d / (WORLD.xMax - WORLD.xMin)) * canvas.width;
+  }
+
+  // Exact 2D SDF primitives
+  function sdBox(px, py, cx, cy, bx, by, round = 0) {
+    const dx = Math.abs(px - cx) - bx;
+    const dy = Math.abs(py - cy) - by;
+    const out = Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
+    const inn = Math.min(Math.max(dx, dy), 0);
+    return out + inn - round;
+  }
+  function sdCircle(px, py, cx, cy, r) {
+    return Math.hypot(px - cx, py - cy) - r;
+  }
+
+  const PRESETS = {
+    row: {
+      name: "3-Layer Row",
+      layers: [
+        { bit: 1, id: 101, name: "L1 Amber", color: "#f59e0b", fill: "rgba(245,158,11,0.22)", type: "box", cx: 1.75, cy: 0.0, bx: 0.28, by: 0.78, round: 0.04 },
+        { bit: 2, id: 102, name: "L2 Cyan",  color: "#22d3ee", fill: "rgba(34,211,238,0.22)", type: "circle", cx: 2.95, cy: 0.06, r: 0.62 },
+        { bit: 4, id: 103, name: "L3 Mag",   color: "#ec4899", fill: "rgba(236,72,153,0.22)", type: "box", cx: 4.15, cy: -0.04, bx: 0.22, by: 0.78, round: 0.06 }
+      ],
+      opaque: { id: 15, name: "Opaque Red", color: "#ef4444", fill: "rgba(239,68,68,0.34)", cx: 5.35, cy: 0.0, r: 0.52 }
+    },
+    overlap: {
+      name: "Overlapping Thin",
+      layers: [
+        { bit: 1, id: 101, name: "L1 Amber", color: "#f59e0b", fill: "rgba(245,158,11,0.22)", type: "box", cx: 2.10, cy: 0.0, bx: 0.14, by: 0.80, round: 0.02 },
+        { bit: 2, id: 102, name: "L2 Cyan",  color: "#22d3ee", fill: "rgba(34,211,238,0.22)", type: "circle", cx: 2.60, cy: 0.0, r: 0.56 },
+        { bit: 4, id: 103, name: "L3 Mag",   color: "#ec4899", fill: "rgba(236,72,153,0.22)", type: "box", cx: 3.35, cy: 0.0, bx: 0.09, by: 0.80, round: 0.02 }
+      ],
+      opaque: { id: 15, name: "Opaque Red", color: "#ef4444", fill: "rgba(239,68,68,0.34)", cx: 4.85, cy: 0.0, r: 0.52 }
+    },
+    grazing: {
+      name: "Grazing Edge",
+      layers: [
+        { bit: 1, id: 101, name: "L1 Amber", color: "#f59e0b", fill: "rgba(245,158,11,0.22)", type: "box", cx: 1.95, cy: -0.35, bx: 0.35, by: 0.58, round: 0.05 },
+        { bit: 2, id: 102, name: "L2 Cyan",  color: "#22d3ee", fill: "rgba(34,211,238,0.22)", type: "circle", cx: 3.15, cy: 0.32, r: 0.62 },
+        { bit: 4, id: 103, name: "L3 Mag",   color: "#ec4899", fill: "rgba(236,72,153,0.22)", type: "box", cx: 4.30, cy: -0.15, bx: 0.20, by: 0.75, round: 0.06 }
+      ],
+      opaque: { id: 15, name: "Opaque Red", color: "#ef4444", fill: "rgba(239,68,68,0.34)", cx: 5.40, cy: 0.10, r: 0.50 }
+    }
+  };
+
+  function evalLayer(px, py, layer) {
+    if (layer.type === "circle") return sdCircle(px, py, layer.cx, layer.cy, layer.r);
+    return sdBox(px, py, layer.cx, layer.cy, layer.bx, layer.by, layer.round);
+  }
+
+  function querySDFMask(px, py, preset, skipMask) {
+    let minD = sdCircle(px, py, preset.opaque.cx, preset.opaque.cy, preset.opaque.r);
+    let minId = preset.opaque.id;
+    let minLayer = null;
+    for (const l of preset.layers) {
+      if ((skipMask & l.bit) === 0) {
+        const d = evalLayer(px, py, l);
+        if (d < minD) {
+          minD = d;
+          minId = l.id;
+          minLayer = l;
+        }
+      }
+    }
+    return { d: minD, id: minId, layer: minLayer };
+  }
+
+  function queryPassingMask(px, py, preset, passMask) {
+    let minD = 1e9;
+    let minId = -1;
+    let minLayer = null;
+    for (const l of preset.layers) {
+      if ((passMask & l.bit) !== 0) {
+        const d = evalLayer(px, py, l);
+        if (d < minD) {
+          minD = d;
+          minId = l.id;
+          minLayer = l;
+        }
+      }
+    }
+    return { d: minD, id: minId, layer: minLayer };
+  }
+
+  // Simulate exact shader traversal steps for any mode ('invsdf', 'skipmask', 'jump')
+  function simulateRay(mode, presetKey, angleDeg) {
+    const preset = PRESETS[presetKey];
+    const ro = { x: 0.35, y: 0.0 };
+    const rad = (angleDeg * Math.PI) / 180;
+    const rd = { x: Math.cos(rad), y: Math.sin(rad) };
+    const tanTheta = 0.012; // cone half-angle
+    const EPS_VIS = 0.015;  // educational precision scale for 2D visualization (represents max(1e-5, t*1e-5))
+    const OCCLUSION_SOFT = -0.01;
+    const OCCLUSION_HARD = 0.49;
+    const OCCLUSION_STOP = 0.99;
+
+    let t = 0.05;
+    let tP = t;
+    let hP = { d: 10, id: -1 };
+    let hasHitP = false;
+    let hardHitP = false;
+    let hasHardHit = false;
+    let hitTransMask = 0;
+    let passTransMask = 0;
+    const samples = [];
+    const steps = [];
+    const MAX_STEPS = 85;
+    const TMAX = 6.0;
+
+    for (let stepIdx = 0; stepIdx < MAX_STEPS && t < TMAX && samples.length < 16; stepIdx++) {
+      const px = ro.x + rd.x * t;
+      const py = ro.y + rd.y * t;
+      const coneRad = Math.max(0.008, t * tanTheta);
+      const eps = Math.max(0.008, t * 0.003); // visible convergence threshold scaled cleanly for 2D canvas
+
+      let queryMask = 0;
+      if (mode === "invsdf") queryMask = hitTransMask | passTransMask;
+      else queryMask = hitTransMask;
+
+      const h = querySDFMask(px, py, preset, queryMask);
+      const coneOcc = (1.0 - h.d / coneRad) * 0.5;
+
+      let hasHit = coneOcc > OCCLUSION_SOFT;
+      let hardHit = coneOcc > OCCLUSION_HARD;
+      let fullHit = coneOcc > OCCLUSION_STOP;
+      let borderConverged = false;
+
+      if (mode === "invsdf" && h.id >= 100 && h.d <= eps) {
+        hasHit = true; hardHit = true; fullHit = true; borderConverged = true;
+      }
+
+      let hitEntry = hasHit && !hasHitP;
+      const hitExit = !hasHit && hasHitP;
+      let hardHitEntry = hardHit && !hardHitP;
+
+      if ((mode === "skipmask" || mode === "invsdf") && hasHit && !hitEntry &&
+          samples.length > 0 && samples[samples.length - 1].open && samples[samples.length - 1].id >= 100 && h.id < 100) {
+        samples[samples.length - 1].t_out = t * (1 - tanTheta / (1 + tanTheta));
+        samples[samples.length - 1].open = false;
+        hitEntry = true;
+        hardHitEntry = hardHit;
+      }
+
+      hasHitP = hasHit;
+      hardHitP = hardHit;
+
+      if (hasHit) {
+        if (hitEntry) {
+          hasHardHit = false;
+          const tEntry = t * (1 - tanTheta / (1 + tanTheta));
+          samples.push({ t_in: tEntry, t_s: tEntry, t_out: tEntry, id: h.id, occ: coneOcc, open: true });
+        }
+        if (samples.length > 0) {
+          const cur = samples[samples.length - 1];
+          cur.occ = Math.max(cur.occ, coneOcc);
+          if (hardHitEntry && !hasHardHit) {
+            hasHardHit = true;
+            cur.t_s = (h.d < 0) ? Math.max(0.05, t + h.d) : t * (1 - tanTheta / (1 + tanTheta));
+            cur.id = h.id;
+          }
+        }
+      }
+
+      if ((hitExit || fullHit) && samples.length > 0 && samples[samples.length - 1].open) {
+        samples[samples.length - 1].t_out = t * (1 - tanTheta / (1 + tanTheta));
+        samples[samples.length - 1].open = false;
+      }
+
+      // Compute phase & next step
+      let phase = "approach";
+      let phaseTitle = "1. Exterior Approach (querySDFMask)";
+      let phaseDesc = "Standard positive-SDF march outside glass layers: step = max(h.x, 0.5 * coneRad).";
+      let hPassVal = null;
+      let invStepVal = null;
+      let didJump = false;
+      let nextT = t;
+      let terminated = false;
+
+      if (fullHit) {
+        if (h.id >= 100 && h.layer) {
+          const bit = h.layer.bit;
+          if (mode === "invsdf" && ((hitTransMask | passTransMask) & bit) === 0) {
+            passTransMask |= bit;
+            phase = "entry";
+            phaseTitle = `2. Border Hit (${h.layer.name}) -> Enter passTransMask`;
+            phaseDesc = borderConverged
+              ? `h.x (${h.d.toFixed(4)}) <= eps: border converged! Added bit to passTransMask & nudged into negative interior.`
+              : `Cone stopped at ${h.layer.name}. Added bit to passTransMask to march interior via -hPass.x.`;
+            if (h.d >= -eps) nextT = t + Math.max(eps * 2.0, h.d + eps);
+            didJump = true;
+          } else if (mode === "skipmask" && (hitTransMask & bit) === 0) {
+            hitTransMask |= bit;
+            phase = "entry";
+            phaseTitle = `SkipMask Toggle (${h.layer.name})`;
+            phaseDesc = `Instant skip: added bit directly to hitTransMask with no interior pass-through.`;
+            didJump = true;
+          } else if (mode === "jump" && (hitTransMask & bit) === 0) {
+            hitTransMask |= bit;
+            phase = "entry";
+            const jumpDist = Math.max(coneRad * 2.5, 0.55); // scaled 0.18->0.55 relative to 2D box width 0.56 so visual jump matches proportion
+            phaseTitle = `Blind LegacyJump (+${jumpDist.toFixed(2)})`;
+            phaseDesc = `LegacyJump forces a fixed leap forward! Notice how it risks overshooting thin or close layers.`;
+            hasHitP = false; hardHitP = false;
+            nextT = t + jumpDist;
+          } else {
+            terminated = true;
+          }
+        } else {
+          phase = "opaque";
+          phaseTitle = "5. Opaque Surface Hit (Done)";
+          phaseDesc = `Hit ${preset.opaque.name} cleanly with all foreground transparent layers captured in samples[].`;
+          terminated = true;
+        }
+      }
+
+      if (!terminated && !didJump) {
+        const baseStep = Math.max(h.d, 0.5 * coneRad);
+        if (mode === "invsdf" && passTransMask !== 0) {
+          let hPass = queryPassingMask(px, py, preset, passTransMask);
+          hPassVal = hPass.d;
+          if (hPass.d >= -eps) {
+            const exitedNames = [];
+            for (const l of preset.layers) {
+              if ((passTransMask & l.bit) !== 0 && evalLayer(px, py, l) >= -eps) {
+                passTransMask &= ~l.bit;
+                hitTransMask |= l.bit;
+                exitedNames.push(l.name);
+              }
+            }
+            phase = "exit";
+            phaseTitle = `4. Exit Border Convergence (${exitedNames.join(", ")})`;
+            phaseDesc = `hPass.x >= -eps: converged on back face! Retired bit from passTransMask -> hitTransMask, tiny exit step.`;
+            if (passTransMask === 0) {
+              nextT = t + Math.min(baseStep, eps * 2.0);
+            } else {
+              hPass = queryPassingMask(px, py, preset, passTransMask);
+              hPassVal = hPass.d;
+              invStepVal = Math.max(-hPass.d, eps);
+              nextT = t + Math.min(baseStep, invStepVal);
+            }
+          } else {
+            invStepVal = Math.max(-hPass.d, eps);
+            const marchStep = Math.min(baseStep, invStepVal);
+            phase = "interior";
+            phaseTitle = "3. Interior Inverse-SDF March (-hPass.x)";
+            phaseDesc = invStepVal <= baseStep
+              ? `Inside glass (hPass < 0): stepping by -hPass.x = ${invStepVal.toFixed(3)} toward the exit wall.`
+              : `Clamped by exterior baseStep (${baseStep.toFixed(3)}) so we don't overshoot the next layer/opaque!`;
+            nextT = t + marchStep;
+          }
+        } else if (mode === "jump" && fullHit) {
+          nextT += baseStep;
+        } else {
+          nextT = t + baseStep;
+        }
+      }
+
+      if (didJump) {
+        hasHitP = false;
+        hardHitP = false;
+      }
+
+      steps.push({
+        idx: stepIdx,
+        t,
+        px,
+        py,
+        coneRad,
+        eps,
+        hx: h.d,
+        hId: h.id,
+        hPass: hPassVal,
+        invStep: invStepVal,
+        passMask: passTransMask,
+        hitMask: hitTransMask,
+        phase,
+        phaseTitle,
+        phaseDesc,
+        samplesSnapshot: samples.map(s => ({ ...s })),
+        terminated
+      });
+
+      if (terminated) break;
+      t = nextT;
+    }
+
+    return { ro, rd, tanTheta, steps, preset };
+  }
+
+  // App state
+  let currentMode = "invsdf";
+  let currentPreset = "row";
+  let angleDeg = 0;
+  let playing = true;
+  let simMain = null;
+  let simJump = null;
+  let curStep = 0;
+  let lastTick = 0;
+
+  function recompute(resetStep = true) {
+    const m = currentMode === "compare" ? "invsdf" : currentMode;
+    simMain = simulateRay(m, currentPreset, angleDeg);
+    simJump = currentMode === "compare" ? simulateRay("jump", currentPreset, angleDeg) : null;
+    if (resetStep) curStep = 0;
+    else curStep = Math.min(curStep, simMain.steps.length - 1);
+    render();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle grid
+    ctx.strokeStyle = "rgba(148,163,184,0.08)";
+    ctx.lineWidth = 1;
+    for (let wx = 0.5; wx < WORLD.xMax; wx += 0.5) {
+      const [gx] = toPx(wx, 0);
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, canvas.height); ctx.stroke();
+    }
+    for (let wy = -1.5; wy <= 1.5; wy += 0.5) {
+      const [, gy] = toPx(0, wy);
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(canvas.width, gy); ctx.stroke();
+    }
+
+    const preset = simMain.preset;
+
+    // Draw transparent layers
+    for (const l of preset.layers) {
+      ctx.save();
+      ctx.fillStyle = l.fill;
+      ctx.strokeStyle = l.color;
+      ctx.lineWidth = 2;
+      if (l.type === "circle") {
+        const [cx, cy] = toPx(l.cx, l.cy);
+        ctx.beginPath();
+        ctx.arc(cx, cy, scaleLen(l.r), 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+      } else {
+        const [x0, y0] = toPx(l.cx - l.bx - l.round, l.cy + l.by + l.round);
+        const w = scaleLen((l.bx + l.round) * 2);
+        const h = scaleLen((l.by + l.round) * 2);
+        const r = scaleLen(l.round);
+        ctx.beginPath();
+        ctx.roundRect(x0, y0, w, h, r);
+        ctx.fill(); ctx.stroke();
+      }
+      const [lx, ly] = toPx(l.cx, l.cy + (l.r || l.by) + 0.14);
+      ctx.fillStyle = l.color;
+      ctx.font = "bold 12px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(l.name, lx, ly);
+      ctx.restore();
+    }
+
+    // Draw opaque target
+    {
+      const op = preset.opaque;
+      const [cx, cy] = toPx(op.cx, op.cy);
+      ctx.fillStyle = op.fill;
+      ctx.strokeStyle = op.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, scaleLen(op.r), 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = op.color;
+      ctx.font = "bold 12px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(op.name, cx, cy - scaleLen(op.r) - 10);
+    }
+
+    // Draw widening CTSS ray cone
+    const st = simMain.steps[curStep];
+    const [rx0, ry0] = toPx(simMain.ro.x, simMain.ro.y);
+    const maxT = 5.75;
+    const endX = simMain.ro.x + simMain.rd.x * maxT;
+    const endY = simMain.ro.y + simMain.rd.y * maxT;
+    const perpX = -simMain.rd.y;
+    const perpY = simMain.rd.x;
+    const endConeR = maxT * simMain.tanTheta * 2.5; // slight exaggeration for visibility
+    const [cTopX, cTopY] = toPx(endX + perpX * endConeR, endY + perpY * endConeR);
+    const [cBotX, cBotY] = toPx(endX - perpX * endConeR, endY - perpY * endConeR);
+
+    ctx.fillStyle = "rgba(148, 163, 184, 0.08)";
+    ctx.beginPath();
+    ctx.moveTo(rx0, ry0);
+    ctx.lineTo(cTopX, cTopY);
+    ctx.lineTo(cBotX, cBotY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ray centerline
+    const [rEndX, rEndY] = toPx(endX, endY);
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(rx0, ry0); ctx.lineTo(rEndX, rEndY); ctx.stroke();
+
+    // If compare overlay mode, draw LegacyJump trail in ghost red/orange dashed dots
+    if (simJump) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(248, 113, 113, 0.7)";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      simJump.steps.forEach((js, idx) => {
+        const [jx, jy] = toPx(js.px, js.py);
+        if (idx === 0) ctx.moveTo(jx, jy); else ctx.lineTo(jx, jy);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+      simJump.steps.forEach((js) => {
+        const [jx, jy] = toPx(js.px, js.py);
+        ctx.fillStyle = js.phase === "entry" ? "#f87171" : "rgba(248, 113, 113, 0.55)";
+        ctx.beginPath(); ctx.arc(jx, jy + 10, js.phase === "entry" ? 4.5 : 3, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // Draw step path up to curStep
+    for (let i = 0; i <= curStep; i++) {
+      const s = simMain.steps[i];
+      const [sx, sy] = toPx(s.px, s.py);
+      ctx.fillStyle =
+        s.phase === "interior" ? "#10b981" :
+        s.phase === "entry" ? "#f59e0b" :
+        s.phase === "exit" ? "#ec4899" :
+        s.phase === "opaque" ? "#ef4444" : "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(sx, sy, i === curStep ? 6 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw current SDF sphere circles at current step
+    if (st) {
+      const [px, py] = toPx(st.px, st.py);
+
+      // Exterior h.x sphere
+      if (st.hx > 0.005) {
+        const radPx = scaleLen(st.hx);
+        ctx.strokeStyle = "#38bdf8";
+        ctx.fillStyle = "rgba(56, 189, 248, 0.10)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.arc(px, py, radPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Interior inverted SDF sphere (-hPass.x)
+      if (st.invStep !== null && st.invStep > 0.004) {
+        const radInvPx = scaleLen(st.invStep);
+        ctx.strokeStyle = "#10b981";
+        ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(px, py, radInvPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+
+      // Camera dot
+      ctx.fillStyle = "#f8fafc";
+      ctx.beginPath(); ctx.arc(rx0, ry0, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "11px Inter, sans-serif";
+      ctx.fillText("Camera (ro)", rx0 + 4, ry0 - 10);
+
+      updateInspector(st);
+    }
+  }
+
+  function updateInspector(st) {
+    document.getElementById("stepBadge").textContent = `Step ${curStep + 1} / ${simMain.steps.length}`;
+    const banner = document.getElementById("phaseBanner");
+    banner.className = `phase-banner phase-${st.phase}`;
+    document.getElementById("phaseTitle").textContent = st.phaseTitle;
+    document.getElementById("phaseDesc").textContent = st.phaseDesc;
+
+    document.getElementById("valT").textContent = st.t.toFixed(4);
+    document.getElementById("valEps").textContent = st.eps.toFixed(5);
+    document.getElementById("valHx").textContent = st.hx.toFixed(4);
+    document.getElementById("valInv").textContent =
+      st.invStep !== null ? `${st.invStep.toFixed(4)} (hPass=${st.hPass.toFixed(4)})` : "— (outside)";
+
+    const renderBits = (elId, mask, activeClass) => {
+      const container = document.getElementById(elId);
+      const children = container.children;
+      for (let i = 0; i < 3; i++) {
+        const on = (mask & (1 << i)) !== 0;
+        children[i].className = on ? `bit ${activeClass}` : "bit";
+      }
+    };
+    renderBits("bitsPass", st.passMask, "on-pass");
+    renderBits("bitsHit", st.hitMask, "on-hit");
+
+    const sList = document.getElementById("samplesList");
+    document.getElementById("sampleCount").textContent = st.samplesSnapshot.length;
+    if (st.samplesSnapshot.length === 0) {
+      sList.innerHTML = `<div style="color:var(--muted);">No samples yet...</div>`;
+    } else {
+      sList.innerHTML = st.samplesSnapshot.map((s, idx) =>
+        `<div class="sample-item">
+          <span>#${idx} id=${s.id}</span>
+          <span>t_s=${s.t_s.toFixed(3)} occ=${s.occ.toFixed(2)}</span>
+        </div>`
+      ).join("");
+    }
+  }
+
+  function loop(ts) {
+    if (playing && ts - lastTick > 360) {
+      lastTick = ts;
+      curStep = (curStep + 1) % simMain.steps.length;
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  // Event wiring
+  document.getElementById("btnPlay").addEventListener("click", (e) => {
+    playing = !playing;
+    e.target.textContent = playing ? "Pause" : "Play";
+  });
+  document.getElementById("btnPrev").addEventListener("click", () => {
+    playing = false;
+    document.getElementById("btnPlay").textContent = "Play";
+    curStep = (curStep - 1 + simMain.steps.length) % simMain.steps.length;
+    render();
+  });
+  document.getElementById("btnNext").addEventListener("click", () => {
+    playing = false;
+    document.getElementById("btnPlay").textContent = "Play";
+    curStep = (curStep + 1) % simMain.steps.length;
+    render();
+  });
+  document.getElementById("btnReset").addEventListener("click", () => {
+    curStep = 0;
+    render();
+  });
+
+  document.querySelectorAll(".mode-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("selected"));
+      btn.classList.add("selected");
+      currentMode = btn.dataset.mode;
+      recompute(true);
+    });
+  });
+
+  document.querySelectorAll(".preset-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".preset-btn").forEach(b => b.classList.remove("selected"));
+      btn.classList.add("selected");
+      currentPreset = btn.dataset.preset;
+      recompute(true);
+    });
+  });
+
+  const slider = document.getElementById("angleSlider");
+  const angleVal = document.getElementById("angleVal");
+  slider.addEventListener("input", () => {
+    angleDeg = parseFloat(slider.value);
+    angleVal.textContent = `${angleDeg.toFixed(1)}°`;
+    recompute(false);
+  });
+
+  recompute(true);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
