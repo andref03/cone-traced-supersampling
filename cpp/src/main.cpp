@@ -46,6 +46,7 @@ struct SceneUniforms {
     GLint loc_hq = -1;
     GLint loc_fix1 = -1;
     GLint loc_fix2 = -1;
+    GLint loc_inv_march = -1;
     GLint loc_zero = -1;
 };
 
@@ -124,6 +125,7 @@ public:
     bool hq_screenshot = false;
     bool fix_bitmask_spillover = true;
     bool fix_raymarch_jump = true;
+    bool inverse_trans_march = true;
 
     // CLI override tracking (preserves explicit flags on initial scene)
     bool cli_transp_set = false;
@@ -578,6 +580,11 @@ private:
                     std::cout << "Fix 2 (Raymarch Continue + ID Guard): "
                               << (app->fix_raymarch_jump ? "ON" : "OFF") << "\n";
                     break;
+                case GLFW_KEY_F3:
+                    app->inverse_trans_march = !app->inverse_trans_march;
+                    std::cout << "F3 (Inverse SDF Precision-Convergence Pass-Through): "
+                              << (app->inverse_trans_march ? "ON" : "OFF") << "\n";
+                    break;
                 case GLFW_KEY_B:
                     app->runBenchmarkSuite();
                     break;
@@ -692,6 +699,7 @@ private:
         u.loc_hq         = glGetUniformLocation(prog, "u_hq_screenshot");
         u.loc_fix1       = glGetUniformLocation(prog, "u_fix_bitmask_spillover");
         u.loc_fix2       = glGetUniformLocation(prog, "u_fix_raymarch_jump");
+        u.loc_inv_march  = glGetUniformLocation(prog, "u_inverse_trans_march");
         u.loc_zero       = glGetUniformLocation(prog, "u_zero");
 
         auto t1 = std::chrono::high_resolution_clock::now();
@@ -727,6 +735,7 @@ private:
         glUniform1i(u.loc_hq, hq_screenshot ? 1 : 0);
         glUniform1i(u.loc_fix1, fix_bitmask_spillover ? 1 : 0);
         glUniform1i(u.loc_fix2, fix_raymarch_jump ? 1 : 0);
+        glUniform1i(u.loc_inv_march, inverse_trans_march ? 1 : 0);
         glUniform1i(u.loc_zero, 0);
     }
 
@@ -978,6 +987,7 @@ private:
             << " (K=" << transparency_k << ")"
             << " | F1:" << (fix_bitmask_spillover ? "ON" : "OFF")
             << " F2:" << (fix_raymarch_jump ? "ON" : "OFF")
+            << " F3:" << (inverse_trans_march ? "ON" : "OFF")
             << " | AA: " << (aa_factor * aa_factor) << "spp"
             << " | GPU: " << std::fixed << std::setprecision(2) << avg_gpu_ms << " ms"
             << " | FPS: " << static_cast<int>(wall_fps);
@@ -1003,6 +1013,7 @@ private:
                   << "  [T]               Toggle K-Bitmasks Transparency\n"
                   << "  [F1]              Toggle Fix 1 (K-Bitmask per-bit spillover)\n"
                   << "  [F2]              Toggle Fix 2 (Raymarch jump continue + hardHit ID guard)\n"
+                  << "  [F3]              Toggle Inverse-SDF Precision-Convergence Pass-Through\n"
                   << "  [A]               Cycle SSAA (1x1 -> 2x2 -> 3x3 -> 4x4)\n"
                   << "  [V / Shift+V]     Cycle 16:9 resolution (360p -> 540p -> 720p -> 900p -> 1080p -> 1440p -> 4K)\n"
                   << "  [Space]           Toggle camera auto-spin\n"
@@ -1030,6 +1041,7 @@ static void printUsage(const char* prog) {
               << "  --transparency <0|1>   Override K-Bitmasks transparency toggle\n"
               << "  --fix1 <0|1>           Enable/disable Fix 1: K-bitmask spillover (default: 1)\n"
               << "  --fix2 <0|1>           Enable/disable Fix 2: raymarch jump/ID guard (default: 1)\n"
+              << "  --inv-march <0|1>      Enable/disable inverse-SDF transparent traversal (default: 1)\n"
               << "  --k <2..8>             Override K-Bitmasks K depth (default: scene-specific)\n"
               << "  --layers <XYZ>         3-digit layer visibility for Scene 6 (e.g. 111, 101)\n"
               << "  --aa <1..4>            Initial SSAA grid factor NxN (default: 1)\n"
@@ -1092,6 +1104,8 @@ int main(int argc, char** argv) {
             app.fix_bitmask_spillover = (std::stoi(argv[++i]) != 0);
         } else if (arg == "--fix2" && i + 1 < argc) {
             app.fix_raymarch_jump = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--inv-march" && i + 1 < argc) {
+            app.inverse_trans_march = (std::stoi(argv[++i]) != 0);
         } else if (arg == "--k" && i + 1 < argc) {
             app.transparency_k = std::clamp(std::stoi(argv[++i]), 2, 8);
             app.cli_k_set = true;

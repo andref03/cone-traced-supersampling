@@ -32,8 +32,9 @@ uniform bool  u_show_trans_3;         // Layer 3 visibility (ID 103 Magenta)
 uniform int   u_max_steps;            // default 2048
 uniform bool  u_camera_static;        // default true
 uniform bool  u_hq_screenshot;        // true: tiny capped steps/jumps for HQ screenshot
-uniform bool  u_fix_bitmask_spillover;// true: per-bit remaining spillover in K-bitmasks
+uniform bool  u_fix_bitmask_spillover;// true: multiplicative dynamic-K bitmasks
 uniform bool  u_fix_raymarch_jump;    // true: continue after jump + hardHitEntry ID guard
+uniform bool  u_inverse_trans_march;  // true: inverted SDF interior pass-through with precision convergence
 uniform int   u_zero;                 // always 0 (prevents aggressive compiler loop unrolling)
 
 /* -------------------------------------------------------------------------- */
@@ -396,6 +397,10 @@ vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
     return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p);
 }
 
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    return vec2(1e10, -1.0);
+}
+
 #elif SCENE == SCENE_TRANSPARENCY
 
 #define ID_FLOOR               0.0
@@ -426,6 +431,13 @@ vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
     vec2 res = sdf_opaque(p);
     if (!hitL1) res = opU(res, sdf_trans1(p));
     if (!hitL2) res = opU(res, sdf_trans2(p));
+    return res;
+}
+
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    vec2 res = vec2(1e10, -1.0);
+    if (passL1) res = opU(res, sdf_trans1(p));
+    if (passL2) res = opU(res, sdf_trans2(p));
     return res;
 }
 
@@ -463,6 +475,13 @@ vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
     vec2 res = sdf_opaque(p);
     if (!hitL1) res = opU(res, sdf_trans1(p));
     if (!hitL2) res = opU(res, sdf_trans2(p));
+    return res;
+}
+
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    vec2 res = vec2(1e10, -1.0);
+    if (passL1) res = opU(res, sdf_trans1(p));
+    if (passL2) res = opU(res, sdf_trans2(p));
     return res;
 }
 
@@ -507,6 +526,14 @@ vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
     if (!hitL1 && u_show_trans_1) res = opU(res, sdf_trans1(p));
     if (!hitL2 && u_show_trans_2) res = opU(res, sdf_trans2(p));
     if (!hitL3 && u_show_trans_3) res = opU(res, sdf_trans3(p));
+    return res;
+}
+
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    vec2 res = vec2(1e10, -1.0);
+    if (passL1 && u_show_trans_1) res = opU(res, sdf_trans1(p));
+    if (passL2 && u_show_trans_2) res = opU(res, sdf_trans2(p));
+    if (passL3 && u_show_trans_3) res = opU(res, sdf_trans3(p));
     return res;
 }
 
@@ -591,6 +618,14 @@ vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
     return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p);
 }
 
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    return vec2(1e10, -1.0);
+}
+
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    return vec2(1e10, -1.0);
+}
+
 #elif SCENE == SCENE_GRID_BOX
 
 vec2 sdf(vec3 p) {
@@ -606,6 +641,14 @@ vec2 sdf(vec3 p) {
 vec2 sdf_opaque(vec3 p) { return sdf(p); }
 vec2 querySDF(vec3 p, bool hitL1, bool hitL2, bool hitL3) {
     return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p);
+}
+
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    return vec2(1e10, -1.0);
+}
+
+vec2 queryPassingTransSDF(vec3 p, bool passL1, bool passL2, bool passL3) {
+    return vec2(1e10, -1.0);
 }
 
 #endif
@@ -982,6 +1025,11 @@ vec3 sphereTraceBaseline(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) 
     return shadedColor(ro, rd, rdx, rdy, hitId, pos, nor);
 }
 
+// Float32 precision convergence margin scaled with ray depth t
+float floatPrecMargin(float t) {
+    return max(1e-5, t * 1e-5);
+}
+
 vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     SampleCTSS samples[CTSS_NUM_SAMPLES + 1];
     int numSamples = 0;
@@ -995,17 +1043,27 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     bool hitTransL1 = false;
     bool hitTransL2 = false;
     bool hitTransL3 = false;
+    bool passTransL1 = false;
+    bool passTransL2 = false;
+    bool passTransL3 = false;
 
     for (int numSteps = min(u_zero, 0); numSteps < u_max_steps && t < TMAX && numSamples < CTSS_NUM_SAMPLES; numSteps++) {
         vec3 p = ro + rd * t;
-        vec2 h = querySDF(p, hitTransL1, hitTransL2, hitTransL3);
+        vec2 h = querySDF(p, hitTransL1 || passTransL1, hitTransL2 || passTransL2, hitTransL3 || passTransL3);
 
         float coneRad = t * tan_theta;
         float coneOcclusion = (1.0 - h.x / coneRad) * 0.5;
+        float eps = floatPrecMargin(t);
 
         bool hasHit = OCCLUSION_SOFT < coneOcclusion;
         bool hardHit = OCCLUSION_HARD < coneOcclusion;
         bool fullHit = OCCLUSION_STOP < coneOcclusion;
+        // Detect border convergence by float32 precision margin when approaching a transparent surface
+        if (u_inverse_trans_march && isTransparentSample(h.y) && h.x <= eps) {
+            hasHit = true;
+            hardHit = true;
+            fullHit = true;
+        }
 
         bool hitEntry = hasHit && !hasHitP;
         bool hitExit = !hasHit && hasHitP;
@@ -1063,36 +1121,74 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 
         if (fullHit) {
             if (isTransparentSample(h.y)) {
-                float fallbackJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 1.0, 0.02);
-                bool didJump = false;
-                if (abs(h.y - 102.0) < 0.1 && !hitTransL1) {
-                    hitTransL1 = true;
-                    didJump = true;
-                } else if (abs(h.y - 101.0) < 0.1 && !hitTransL2) {
-                    hitTransL2 = true;
-                    didJump = true;
-                } else if (abs(h.y - 103.0) < 0.1 && !hitTransL3) {
-                    hitTransL3 = true;
-                    didJump = true;
-                } else if (!hitTransL1) {
-                    hitTransL1 = true;
-                    hitTransL2 = true;
-                    hitTransL3 = true;
-                    t += fallbackJump;
-                    didJump = true;
-                }
-                if (didJump) {
-                    hasHitP = false;
-                    hardHitP = false;
-                    if (u_fix_raymarch_jump) {
+                if (u_inverse_trans_march) {
+                    bool enteredLayer = false;
+                    if (abs(h.y - 102.0) < 0.1 && !hitTransL1 && !passTransL1) {
+                        passTransL1 = true;
+                        enteredLayer = true;
+                    } else if (abs(h.y - 101.0) < 0.1 && !hitTransL2 && !passTransL2) {
+                        passTransL2 = true;
+                        enteredLayer = true;
+                    } else if (abs(h.y - 103.0) < 0.1 && !hitTransL3 && !passTransL3) {
+                        passTransL3 = true;
+                        enteredLayer = true;
+                    } else if (!hitTransL1) {
+                        hitTransL1 = true;
+                        hitTransL2 = true;
+                        hitTransL3 = true;
+                        hasHitP = false;
+                        hardHitP = false;
+                        t += max(eps * 2.0, coneRad * 0.5);
                         tP = t;
                         hP = vec2(1e10, -1.0);
                         continue;
                     }
-                    // Unfixed mode falls through intentionally for comparison
+                    if (enteredLayer) {
+                        hasHitP = false;
+                        hardHitP = false;
+                        // If we converged right at or just outside the entry border, step across by precision margin into interior
+                        if (h.x >= -eps) {
+                            t += max(eps * 2.0, h.x + eps);
+                        }
+                        tP = t;
+                        hP = vec2(1e10, -1.0);
+                        continue;
+                    } else {
+                        hasFullHit = true;
+                        break;
+                    }
                 } else {
-                    hasFullHit = true;
-                    break;
+                    float fallbackJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 1.0, 0.02);
+                    bool didJump = false;
+                    if (abs(h.y - 102.0) < 0.1 && !hitTransL1) {
+                        hitTransL1 = true;
+                        didJump = true;
+                    } else if (abs(h.y - 101.0) < 0.1 && !hitTransL2) {
+                        hitTransL2 = true;
+                        didJump = true;
+                    } else if (abs(h.y - 103.0) < 0.1 && !hitTransL3) {
+                        hitTransL3 = true;
+                        didJump = true;
+                    } else if (!hitTransL1) {
+                        hitTransL1 = true;
+                        hitTransL2 = true;
+                        hitTransL3 = true;
+                        t += fallbackJump;
+                        didJump = true;
+                    }
+                    if (didJump) {
+                        hasHitP = false;
+                        hardHitP = false;
+                        if (u_fix_raymarch_jump) {
+                            tP = t;
+                            hP = vec2(1e10, -1.0);
+                            continue;
+                        }
+                        // Unfixed mode falls through intentionally for comparison
+                    } else {
+                        hasFullHit = true;
+                        break;
+                    }
                 }
             } else {
                 hasFullHit = true;
@@ -1109,11 +1205,45 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         #else
         float baseStep = max(stepSize, CONE_RAD_STEP_MULT * coneRad);
         #endif
-        if (u_hq_screenshot) {
-            float hqCap = (abs(h.x) < 0.1) ? max(coneRad * 1.0, 0.005) : min(max(abs(h.x) * 0.5, 0.005), 0.25);
-            t += min(baseStep, hqCap);
+
+        if (u_inverse_trans_march && (passTransL1 || passTransL2 || passTransL3)) {
+            // Inverted SDF traversal inside active transparent layer(s): step by -dPass until exit border convergence
+            vec2 hPass = queryPassingTransSDF(p, passTransL1, passTransL2, passTransL3);
+            if (hPass.x >= -eps) {
+                // Converged at the exit border within float32 precision margin; mark exited layers done and move on
+                if (passTransL1 && queryPassingTransSDF(p, true, false, false).x >= -eps) {
+                    passTransL1 = false;
+                    hitTransL1 = true;
+                }
+                if (passTransL2 && queryPassingTransSDF(p, false, true, false).x >= -eps) {
+                    passTransL2 = false;
+                    hitTransL2 = true;
+                }
+                if (passTransL3 && queryPassingTransSDF(p, false, false, true).x >= -eps) {
+                    passTransL3 = false;
+                    hitTransL3 = true;
+                }
+                if (!(passTransL1 || passTransL2 || passTransL3)) {
+                    // Minimal precision-margin step across the exit border
+                    t += min(baseStep, eps * 2.0);
+                    continue;
+                }
+                hPass = queryPassingTransSDF(p, passTransL1, passTransL2, passTransL3);
+            }
+            float invStep = max(-hPass.x, eps);
+            float marchStep = min(baseStep, invStep);
+            if (u_hq_screenshot) {
+                float hqCap = (abs(h.x) < 0.1) ? max(coneRad * 1.0, 0.005) : min(max(abs(h.x) * 0.5, 0.005), 0.25);
+                marchStep = min(marchStep, hqCap);
+            }
+            t += marchStep;
         } else {
-            t += baseStep;
+            if (u_hq_screenshot) {
+                float hqCap = (abs(h.x) < 0.1) ? max(coneRad * 1.0, 0.005) : min(max(abs(h.x) * 0.5, 0.005), 0.25);
+                t += min(baseStep, hqCap);
+            } else {
+                t += baseStep;
+            }
         }
     }
 

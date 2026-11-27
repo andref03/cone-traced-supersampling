@@ -49,6 +49,7 @@ make run
 * **Key `T`**: Toggle K-Bitmasks Transparency
 * **Key `F1`**: Toggle Fix 1 (per-bit `remaining` spillover across `k_masks`)
 * **Key `F2`**: Toggle Fix 2 (raymarch `continue` after transparent jump + `hardHitEntry` ID guard)
+* **Key `F3`**: Toggle Inverse-SDF Precision-Convergence Pass-Through (inverted interior traversal)
 * **Key `A`**: Cycle SSAA factor ($1\times1$, $2\times2$, $3\times3$, $4\times4$)
 * **Key `V` / `Shift+V`**: Cycle 16:9 render resolution (`360p`, `540p`, `720p`, `900p`, `1080p`, `1440p`, `4K`)
 * **Spacebar**: Toggle camera auto-spin
