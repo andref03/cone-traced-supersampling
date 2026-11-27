@@ -19,6 +19,7 @@ Shader "Unlit/sponza"
         _SUBPIXEL_EDGE_RESOLVE_COSSIM_THRESHOLD_MIN ("SER_COSSIM_THRESHOLD_MIN", Range(0.0, 1.0)) = 0.8
         _SUBPIXEL_EDGE_RESOLVE_CURVATURE_THRESHOLD ("SER_CURVATURE_THRESHOLD", Range(0.0, 0.01)) = 0.00001
 
+        [Toggle] _USE_CTSS ("Enable CTSS", Float) = 1
         [Toggle] _USE_SUBPIXEL_EDGE_RESOLVE ("Use SER", Float) = 1
         [Toggle] _SUBPIXEL_EDGE_RESOLVE_TWO_PLANE_INTERSECTION ("Resolve subpixel plane-plane intersection visibility", Float) = 1
 
@@ -40,6 +41,7 @@ Shader "Unlit/sponza"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile _CTSS_VAR_CTSS_SER _CTSS_VAR_CTSS_ONLY _CTSS_VAR_SPHERE_TRACE _CTSS_VAR_CUSTOM
 
             //------------------------------------------------------------------
 

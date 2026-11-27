@@ -48,16 +48,19 @@ make run
 * **Key `C`**: Toggle Cone-Traced Supersampling (CTSS) vs. standard Sphere Tracing
 * **Key `E`**: Toggle Subpixel Edge Reconstruction (SER)
 * **Key `T`**: Toggle K-Bitmasks Transparency
-* **Key `F1`**: Toggle Fix 1 (per-bit `remaining` spillover across `k_masks`)
-* **Key `F2`**: Toggle Fix 2 (raymarch `continue` after transparent jump + `hardHitEntry` ID guard)
-* **Key `F3`**: Toggle Inverse-SDF Precision-Convergence Pass-Through (inverted interior traversal)
+* **Key `F1` / `F2` / `F3`**: Legacy toggles (bitmask spillover / raymarch jump continue / inverse-SDF)
+* **Key `M`**: Cycle traversal strategy (`SingleSkip` $\rightarrow$ `Jump0.18` $\rightarrow$ `SkipMask` $\rightarrow$ `InverseSDF`)
+* **Key `P`**: Cycle bitmask accumulation strategy (`Break` $\rightarrow$ `Spillover` $\rightarrow$ `DynMult`)
+* **Key `O`**: Cycle shadow & AO strategy (`Opaque` $\rightarrow$ `Scalar` $\rightarrow$ `Colored`)
+* **Key `X`**: Cycle curated comparison presets interactively
+* **Key `G`**: Capture labeled side-by-side comparison `.ppm` grid + `properties_summary.txt`
 * **Key `A`**: Cycle SSAA factor ($1\times1$, $2\times2$, $3\times3$, $4\times4$)
 * **Key `V` / `Shift+V`**: Cycle 16:9 render resolution (`360p`, `540p`, `720p`, `900p`, `1080p`, `1440p`, `4K`)
 * **Spacebar**: Toggle camera auto-spin
 * **Key `R`**: Reset camera angle
 * **Key `S`**: Save current frame as a `.ppm` screenshot
 * **Key `H`**: Save a high-quality `.ppm` screenshot (small steps $\le 0.01$ / $1\times$ cone radius and 16384 max steps, without affecting real-time rendering)
-* **Key `B`**: Run the GPU benchmark suite on the current scene
+* **Key `B`**: Run the isolated GPU benchmark suite on the current scene
 * **ESC / Q**: Quit
 
 The window title bar displays real-time GPU time in milliseconds (via hardware timer queries) and equivalent FPS.
@@ -73,23 +76,27 @@ Render without opening a visible window (ideal for servers or quick captures):
 # Capture Scene 6 (3-Layer Row) with only Amber (1) and Magenta (3) enabled:
 ./bin/ctss_glfw --headless --scene 6 --layers 101 --screenshot row_101.ppm
 
+# Capture labeled side-by-side comparison screenshots + composite grid:
+./bin/ctss_glfw --headless --scene 7 --frames 5 --compare-screenshots /tmp/cmp_s7
+
 # Capture a high-quality screenshot with small steps (<= 0.01 / 1x cone) at 1080p:
 ./bin/ctss_glfw --headless --scene 6 --res 1080p --hq-screenshot row_hq_1080p.ppm
 ```
 
 ---
 
-### 3. GPU Benchmarking Suite
-To run hardware-timed benchmarks (`GL_TIME_ELAPSED` queries):
+### 3. Isolated GPU Benchmarking Suite
+To run hardware-timed benchmarks (`GL_TIME_ELAPSED` queries), each configuration compiles its own **isolated `#define`-specialized GLSL program** (`CTSS_ISOLATED_VARIANT=1`) by default (`--isolated 1`):
 ```bash
 # Benchmark Scene 6 with 10 sample frames (lower frame count recommended for integrated GPUs):
 ./bin/ctss_glfw --benchmark --headless --scene 6 --frames 10 --csv bench_results.csv
 ```
 
-Configurations evaluated:
-1. **Sphere Tracing (1spp)**: Classical raymarching baseline
-2. **CTSS Only (1spp)**: Cone-traced supersampling with 32-bit visibility masks
-3. **CTSS + SER (1spp)**: Full algorithm with subpixel plane-plane edge resolve
-4. **CTSS + SER + K-Bitmask (1spp)**: Multi-layer order-independent transparency (Scenes 2, 5, 6)
-5. **SSAA 2x2 (4spp)**: 4× brute-force supersampling
-6. **SSAA 4x4 (16spp)**: 16× brute-force supersampling reference
+Configurations evaluated (per transparency scene):
+1. **SphereTrace (1spp)** / **CTSS Only (1spp)** / **CTSS+SER (1spp)**
+2. **Old SingleSkip** (`TRAVERSAL_LEGACY_SINGLE` + `BITMASK_LEGACY_BREAK` + `SHADOW_OPAQUE`)
+3. **Old LegacyJump** (`TRAVERSAL_LEGACY_JUMP` + `BITMASK_LEGACY_BREAK` + `SHADOW_OPAQUE`)
+4. **Abl Skip+Break+Opq**, **Mid Skip+Spill+Scl**, **Skip+DynK+Col**
+5. **Abl InvSDF+Break+Opq**, **Abl InvSDF+Spill+Col**, **Abl InvSDF+DynK+Opq**
+6. **New InvSDF+DynK+Col** (`TRAVERSAL_INVERSE_SDF` + `BITMASK_DYNAMIC_MULT` + `SHADOW_TRANSLUCENT_COLOR`)
+7. **SSAA 2x2 (4spp)** / **SSAA 4x4 (16spp)**

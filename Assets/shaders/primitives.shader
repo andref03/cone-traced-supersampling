@@ -25,6 +25,7 @@ Shader "Unlit/primitives"
         _TRANSPARENT_ALPHA_1 ("Glass Alpha 1", Range(0.05, 0.95)) = 0.45
         _TRANSPARENT_ALPHA_2 ("Glass Alpha 2", Range(0.05, 0.95)) = 0.55
 
+        [Toggle] _USE_CTSS ("Enable CTSS", Float) = 1
         [Toggle] _USE_SUBPIXEL_EDGE_RESOLVE ("Use SER", Float) = 1
         [Toggle] _SUBPIXEL_EDGE_RESOLVE_TWO_PLANE_INTERSECTION ("Resolve subpixel plane-plane intersection visibility", Float) = 1
 
@@ -46,6 +47,7 @@ Shader "Unlit/primitives"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile _CTSS_VAR_CTSS_SER _CTSS_VAR_CTSS_ONLY _CTSS_VAR_SPHERE_TRACE _CTSS_VAR_CUSTOM
 
             //------------------------------------------------------------------
 

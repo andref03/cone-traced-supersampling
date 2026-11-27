@@ -1,4 +1,5 @@
 #include "gl_loader.hpp"
+#include "comparison_utils.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,17 +7,29 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct BenchmarkStats {
+    std::string id;
     std::string name;
     int scene_id;
+    bool use_ctss;
+    bool use_ser;
+    bool use_transp;
+    int traversal_mode;
+    int bitmask_mode;
+    int shadow_mode;
+    int aa_factor;
+    int k_depth;
+    bool isolated;
     double mean_ms;
     double median_ms;
     double min_ms;
@@ -47,7 +60,15 @@ struct SceneUniforms {
     GLint loc_fix1 = -1;
     GLint loc_fix2 = -1;
     GLint loc_inv_march = -1;
+    GLint loc_trav = -1;
+    GLint loc_bitmask = -1;
+    GLint loc_shadow = -1;
     GLint loc_zero = -1;
+};
+
+struct CachedProgram {
+    GLuint prog = 0;
+    SceneUniforms uniforms;
 };
 
 struct ResolutionPreset {
@@ -66,19 +87,6 @@ static constexpr ResolutionPreset RES_PRESETS_16_9[] = {
     { 3840, 2160, "4K"    },
 };
 static constexpr int NUM_RES_PRESETS = sizeof(RES_PRESETS_16_9) / sizeof(RES_PRESETS_16_9[0]);
-
-static const char* sceneName(int id) {
-    switch (id) {
-        case 1: return "Primitives";
-        case 2: return "Transparency (Base)";
-        case 3: return "Sponza";
-        case 4: return "Grid Box";
-        case 5: return "Transparency (2 Layers)";
-        case 6: return "Transparency Row (3 Layers)";
-        case 7: return "Transparency 9 Layers";
-        default: return "Unknown";
-    }
-}
 
 class CTSSApp {
 public:
@@ -106,8 +114,11 @@ public:
     std::string csv_output;
     std::string screenshot_output;
     std::string hq_screenshot_output;
+    std::string compare_screenshots_dir;
     bool pending_screenshot = false;
     bool pending_hq_screenshot = false;
+    bool pending_compare_screenshots = false;
+    bool isolated_benchmarks = true;
 
     // Render state
     int current_scene = SCENE_PRIMITIVES;
@@ -128,10 +139,17 @@ public:
     bool fix_bitmask_spillover = true;
     bool fix_raymarch_jump = true;
     bool inverse_trans_march = true;
+    int traversal_mode = TRAVERSAL_INVERSE_SDF;
+    int bitmask_mode = BITMASK_DYNAMIC_MULT;
+    int shadow_mode = SHADOW_TRANSLUCENT_COLOR;
+    int preset_cursor = 0;
 
     // CLI override tracking (preserves explicit flags on initial scene)
     bool cli_transp_set = false;
     bool cli_k_set = false;
+    bool cli_trav_set = false;
+    bool cli_bitmask_set = false;
+    bool cli_shadow_set = false;
 
     // Mouse / keyboard camera orbit (matches Controller.cs)
     float mouse_x = 0.0f;
@@ -150,8 +168,7 @@ private:
 
     GLuint vert_shader = 0;
     std::string frag_src_base;
-    std::array<GLuint, NUM_SCENES> programs = {};
-    std::array<SceneUniforms, NUM_SCENES> uniforms;
+    std::unordered_map<std::string, CachedProgram> program_cache;
 
 public:
     CTSSApp() = default;
@@ -163,8 +180,8 @@ public:
             if (fbo) glDeleteFramebuffers(1, &fbo);
             if (vao) glDeleteVertexArrays(1, &vao);
             if (vert_shader) glDeleteShader(vert_shader);
-            for (GLuint p : programs) {
-                if (p) glDeleteProgram(p);
+            for (auto& kv : program_cache) {
+                if (kv.second.prog) glDeleteProgram(kv.second.prog);
             }
             glfwDestroyWindow(window);
         }
@@ -207,6 +224,9 @@ public:
         if (respectCliOverrides) {
             if (cli_transp_set) use_transparency = saved_transp;
             if (cli_k_set) transparency_k = saved_k;
+        }
+        if (!respectCliOverrides || !cli_shadow_set) {
+            shadow_mode = use_transparency ? SHADOW_TRANSLUCENT_COLOR : SHADOW_OPAQUE;
         }
     }
 
@@ -280,7 +300,7 @@ public:
             glBindFramebuffer(GL_FRAMEBUFFER, fbo);
             glViewport(0, 0, render_width, render_height);
             captureHighQualityScreenshot(hq_screenshot_output, 0.0f);
-            if (headless && screenshot_output.empty() && !run_benchmark_on_start) return;
+            if (headless && screenshot_output.empty() && !run_benchmark_on_start && compare_screenshots_dir.empty()) return;
         }
 
         if (!screenshot_output.empty()) {
@@ -288,6 +308,11 @@ public:
             glViewport(0, 0, render_width, render_height);
             renderFrameSync(0.0f);
             saveScreenshotPPM(screenshot_output);
+            if (headless && !run_benchmark_on_start && compare_screenshots_dir.empty()) return;
+        }
+
+        if (!compare_screenshots_dir.empty()) {
+            runComparisonCapture(compare_screenshots_dir, 0.0f);
             if (headless && !run_benchmark_on_start) return;
         }
 
@@ -330,6 +355,14 @@ public:
                 auto sec = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 saveScreenshotPPM("screenshot-" + std::to_string(sec) + ".ppm");
+                query_primed = false;
+            }
+
+            if (pending_compare_screenshots) {
+                pending_compare_screenshots = false;
+                auto sec = std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                runComparisonCapture("compare-" + std::to_string(sec), time_sec);
                 query_primed = false;
             }
 
@@ -579,18 +612,47 @@ private:
                     break;
                 case GLFW_KEY_F1:
                     app->fix_bitmask_spillover = !app->fix_bitmask_spillover;
-                    std::cout << "Fix 1 (K-Bitmask Spillover): "
-                              << (app->fix_bitmask_spillover ? "ON" : "OFF") << "\n";
+                    app->bitmask_mode = app->fix_bitmask_spillover ? BITMASK_DYNAMIC_MULT : BITMASK_LEGACY_BREAK;
+                    std::cout << "Bitmask Mode: " << bitmaskModeName(app->bitmask_mode) << "\n";
                     break;
                 case GLFW_KEY_F2:
                     app->fix_raymarch_jump = !app->fix_raymarch_jump;
-                    std::cout << "Fix 2 (Raymarch Continue + ID Guard): "
-                              << (app->fix_raymarch_jump ? "ON" : "OFF") << "\n";
+                    app->traversal_mode = app->fix_raymarch_jump
+                        ? (app->inverse_trans_march ? TRAVERSAL_INVERSE_SDF : TRAVERSAL_SKIP_MASK)
+                        : TRAVERSAL_LEGACY_JUMP;
+                    std::cout << "Traversal Mode: " << traversalModeName(app->traversal_mode) << "\n";
                     break;
                 case GLFW_KEY_F3:
                     app->inverse_trans_march = !app->inverse_trans_march;
-                    std::cout << "F3 (Inverse SDF Precision-Convergence Pass-Through): "
-                              << (app->inverse_trans_march ? "ON" : "OFF") << "\n";
+                    app->traversal_mode = app->inverse_trans_march ? TRAVERSAL_INVERSE_SDF : TRAVERSAL_SKIP_MASK;
+                    std::cout << "Traversal Mode: " << traversalModeName(app->traversal_mode) << "\n";
+                    break;
+                case GLFW_KEY_M:
+                    app->traversal_mode = (app->traversal_mode + 1) % 4;
+                    app->fix_raymarch_jump = (app->traversal_mode >= TRAVERSAL_SKIP_MASK);
+                    app->inverse_trans_march = (app->traversal_mode == TRAVERSAL_INVERSE_SDF);
+                    std::cout << "Traversal Mode: " << traversalModeName(app->traversal_mode) << "\n";
+                    break;
+                case GLFW_KEY_P:
+                    app->bitmask_mode = (app->bitmask_mode + 1) % 3;
+                    app->fix_bitmask_spillover = (app->bitmask_mode == BITMASK_DYNAMIC_MULT);
+                    std::cout << "Bitmask Mode: " << bitmaskModeName(app->bitmask_mode) << "\n";
+                    break;
+                case GLFW_KEY_O:
+                    app->shadow_mode = (app->shadow_mode + 1) % 3;
+                    std::cout << "Shadow Mode: " << shadowModeName(app->shadow_mode) << "\n";
+                    break;
+                case GLFW_KEY_X: {
+                    bool isTransp = app->isTransparencyScene(app->current_scene);
+                    auto vars = buildBenchmarkVariations(isTransp, false);
+                    app->preset_cursor = (app->preset_cursor + 1) % static_cast<int>(vars.size());
+                    app->applyVariation(vars[app->preset_cursor]);
+                    std::cout << "Preset [" << (app->preset_cursor + 1) << "/" << vars.size() << "]: "
+                              << vars[app->preset_cursor].label << "\n";
+                    break;
+                }
+                case GLFW_KEY_G:
+                    app->pending_compare_screenshots = true;
                     break;
                 case GLFW_KEY_B:
                     app->runBenchmarkSuite();
@@ -628,17 +690,41 @@ private:
         return true;
     }
 
-    static std::string injectSceneDefine(const std::string& fragSrc, int sceneId) {
+    static std::string injectVariantDefines(const std::string& fragSrc, int sceneId,
+                                            const VariationConfig* isolatedVar) {
         const std::string versionTag = "#version 430 core";
         size_t pos = fragSrc.find(versionTag);
-        std::string defineLine = "\n#define SCENE " + std::to_string(sceneId) + "\n";
+        std::string defineBlock = "\n#define SCENE " + std::to_string(sceneId) + "\n";
+        if (isolatedVar != nullptr) {
+            defineBlock += isolatedVar->defineBlock();
+        } else {
+            defineBlock += "#define CTSS_ISOLATED_VARIANT 0\n";
+        }
         if (pos != std::string::npos) {
             size_t lineEnd = fragSrc.find('\n', pos);
             if (lineEnd != std::string::npos) {
-                return fragSrc.substr(0, lineEnd + 1) + defineLine + fragSrc.substr(lineEnd + 1);
+                return fragSrc.substr(0, lineEnd + 1) + defineBlock + fragSrc.substr(lineEnd + 1);
             }
         }
-        return versionTag + defineLine + fragSrc;
+        return versionTag + defineBlock + fragSrc;
+    }
+
+    static bool isTransparencyScene(int sceneId) {
+        return sceneId == SCENE_TRANSPARENCY || sceneId == SCENE_TRANSPARENCY_LAYERS ||
+               sceneId == SCENE_TRANSPARENCY_ROW || sceneId == SCENE_TRANSPARENCY_9LAYERS;
+    }
+
+    void applyVariation(const VariationConfig& v) {
+        use_ctss = v.use_ctss;
+        use_ser = v.use_ser;
+        use_transparency = v.use_transp;
+        traversal_mode = v.traversal_mode;
+        bitmask_mode = v.bitmask_mode;
+        shadow_mode = v.shadow_mode;
+        aa_factor = v.aa_factor;
+        fix_bitmask_spillover = (v.bitmask_mode == BITMASK_DYNAMIC_MULT);
+        fix_raymarch_jump = (v.traversal_mode >= TRAVERSAL_SKIP_MASK);
+        inverse_trans_march = (v.traversal_mode == TRAVERSAL_INVERSE_SDF);
     }
 
     bool prepareShaderPipeline(const std::string& vertPath, const std::string& fragPath) {
@@ -655,16 +741,24 @@ private:
         return true;
     }
 
-    bool ensureSceneLoaded(int sceneId) {
-        int s = std::clamp(sceneId - 1, 0, NUM_SCENES - 1);
-        if (programs[s] != 0) return true;
+    const CachedProgram* ensureVariantLoaded(int sceneId, const VariationConfig* isolatedVar) {
+        int s = std::clamp(sceneId, 1, NUM_SCENES);
+        std::string key = (isolatedVar != nullptr)
+            ? isolatedVar->cacheKey(s)
+            : ("RUNTIME_S" + std::to_string(s));
+
+        auto it = program_cache.find(key);
+        if (it != program_cache.end()) {
+            return &it->second;
+        }
 
         auto t0 = std::chrono::high_resolution_clock::now();
-        std::string fragSrc = injectSceneDefine(frag_src_base, sceneId);
+        std::string fragSrc = injectVariantDefines(frag_src_base, s, isolatedVar);
+        std::string label = "shaders/ctss.frag [" + key + "]";
         GLuint fragShader = glCreateShader(GL_FRAGMENT_SHADER);
-        if (!compileShader(fragShader, fragSrc, "shaders/ctss.frag [SCENE=" + std::to_string(sceneId) + "]")) {
+        if (!compileShader(fragShader, fragSrc, label)) {
             glDeleteShader(fragShader);
-            return false;
+            return nullptr;
         }
 
         GLuint prog = glCreateProgram();
@@ -680,13 +774,14 @@ private:
             glGetProgramiv(prog, GL_INFO_LOG_LENGTH, &len);
             std::vector<char> log(len > 0 ? len : 1);
             glGetProgramInfoLog(prog, len, nullptr, log.data());
-            std::cerr << "Program link error (SCENE=" << sceneId << "):\n" << log.data() << std::endl;
+            std::cerr << "Program link error (" << key << "):\n" << log.data() << std::endl;
             glDeleteProgram(prog);
-            return false;
+            return nullptr;
         }
 
-        programs[s] = prog;
-        SceneUniforms& u = uniforms[s];
+        CachedProgram cp;
+        cp.prog = prog;
+        SceneUniforms& u = cp.uniforms;
         u.loc_res        = glGetUniformLocation(prog, "u_resolution");
         u.loc_mouse      = glGetUniformLocation(prog, "u_mouse");
         u.loc_time       = glGetUniformLocation(prog, "u_time");
@@ -707,22 +802,31 @@ private:
         u.loc_fix1       = glGetUniformLocation(prog, "u_fix_bitmask_spillover");
         u.loc_fix2       = glGetUniformLocation(prog, "u_fix_raymarch_jump");
         u.loc_inv_march  = glGetUniformLocation(prog, "u_inverse_trans_march");
+        u.loc_trav       = glGetUniformLocation(prog, "u_traversal_mode");
+        u.loc_bitmask    = glGetUniformLocation(prog, "u_bitmask_mode");
+        u.loc_shadow     = glGetUniformLocation(prog, "u_shadow_mode");
         u.loc_zero       = glGetUniformLocation(prog, "u_zero");
 
         auto t1 = std::chrono::high_resolution_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        std::cout << "Compiled Scene " << sceneId << " (" << sceneName(sceneId) << ") shader in "
+        std::cout << "Compiled shader [" << key << "] for Scene " << s
+                  << " (" << sceneName(s) << ") in "
                   << std::fixed << std::setprecision(1) << ms << " ms.\n";
-        return true;
+
+        auto inserted = program_cache.emplace(key, cp);
+        return &inserted.first->second;
     }
 
-    void bindSceneUniforms(float time_sec) {
-        ensureSceneLoaded(current_scene);
-        int idx = std::clamp(current_scene - 1, 0, NUM_SCENES - 1);
-        GLuint prog = programs[idx];
-        const SceneUniforms& u = uniforms[idx];
+    bool ensureSceneLoaded(int sceneId) {
+        return ensureVariantLoaded(sceneId, nullptr) != nullptr;
+    }
 
-        glUseProgram(prog);
+    void bindSceneUniforms(float time_sec, const VariationConfig* isolatedVar = nullptr) {
+        const CachedProgram* cp = ensureVariantLoaded(current_scene, isolatedVar);
+        if (!cp) return;
+        const SceneUniforms& u = cp->uniforms;
+
+        glUseProgram(cp->prog);
         glUniform2f(u.loc_res, static_cast<float>(render_width), static_cast<float>(render_height));
         glUniform4f(u.loc_mouse, mouse_x, mouse_y, 0.0f, 0.0f);
         glUniform1f(u.loc_time, time_sec);
@@ -743,11 +847,14 @@ private:
         glUniform1i(u.loc_fix1, fix_bitmask_spillover ? 1 : 0);
         glUniform1i(u.loc_fix2, fix_raymarch_jump ? 1 : 0);
         glUniform1i(u.loc_inv_march, inverse_trans_march ? 1 : 0);
+        glUniform1i(u.loc_trav, traversal_mode);
+        glUniform1i(u.loc_bitmask, bitmask_mode);
+        glUniform1i(u.loc_shadow, shadow_mode);
         glUniform1i(u.loc_zero, 0);
     }
 
-    double renderFramePipelined(float time_sec) {
-        bindSceneUniforms(time_sec);
+    double renderFramePipelined(float time_sec, const VariationConfig* isolatedVar = nullptr) {
+        bindSceneUniforms(time_sec, isolatedVar);
         glBindVertexArray(vao);
 
         int current_q = query_idx;
@@ -768,8 +875,8 @@ private:
         return result_ms;
     }
 
-    double renderFrameSync(float time_sec) {
-        bindSceneUniforms(time_sec);
+    double renderFrameSync(float time_sec, const VariationConfig* isolatedVar = nullptr) {
+        bindSceneUniforms(time_sec, isolatedVar);
         glBindVertexArray(vao);
 
         glBeginQuery(GL_TIME_ELAPSED, timer_queries[0]);
@@ -781,22 +888,18 @@ private:
         return static_cast<double>(elapsed_ns) / 1e6;
     }
 
-    BenchmarkStats benchmarkConfig(
-        const std::string& name, int scene, bool ctss, bool ser, int aa, bool transp, int frames)
-    {
+    BenchmarkStats benchmarkVariation(const VariationConfig& v, int scene, int frames) {
         current_scene = scene;
-        use_ctss = ctss;
-        use_ser = ser;
-        aa_factor = aa;
-        use_transparency = transp;
+        applyVariation(v);
 
-        ensureSceneLoaded(scene);
+        const VariationConfig* iso = isolated_benchmarks ? &v : nullptr;
+        ensureVariantLoaded(scene, iso);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, render_width, render_height);
 
         const int warmup = std::min(10, std::max(3, frames / 5));
         for (int i = 0; i < warmup; i++) {
-            renderFrameSync(static_cast<float>(i) * 0.016f);
+            renderFrameSync(static_cast<float>(i) * 0.016f, iso);
         }
         glFinish();
 
@@ -804,7 +907,7 @@ private:
         timings.reserve(frames);
 
         for (int i = 0; i < frames; i++) {
-            double ms = renderFrameSync(static_cast<float>(i) * 0.016f);
+            double ms = renderFrameSync(static_cast<float>(i) * 0.016f, iso);
             timings.push_back(ms);
         }
         glFinish();
@@ -819,15 +922,63 @@ private:
         double p99 = timings[std::min(timings.size() - 1, static_cast<size_t>(timings.size() * 0.99))];
         double fps = (mean > 0.0) ? (1000.0 / mean) : 0.0;
 
-        return { name, scene, mean, median, min_val, max_val, p95, p99, fps };
+        return {
+            v.id, v.label, scene, v.use_ctss, v.use_ser, v.use_transp,
+            v.traversal_mode, v.bitmask_mode, v.shadow_mode, v.aa_factor,
+            transparency_k, isolated_benchmarks,
+            mean, median, min_val, max_val, p95, p99, fps
+        };
+    }
+
+    ImageRGB readFBOTopDownRGB() {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        std::vector<unsigned char> raw(static_cast<size_t>(render_width) * render_height * 3);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, render_width, render_height, GL_RGB, GL_UNSIGNED_BYTE, raw.data());
+
+        ImageRGB img;
+        img.allocate(render_width, render_height);
+        size_t rowBytes = static_cast<size_t>(render_width) * 3;
+        for (int y = 0; y < render_height; y++) {
+            int srcY = render_height - 1 - y;
+            std::copy_n(&raw[static_cast<size_t>(srcY) * rowBytes], rowBytes,
+                        &img.pixels[static_cast<size_t>(y) * rowBytes]);
+        }
+        return img;
+    }
+
+    struct SavedRenderState {
+        int scene;
+        bool ctss, ser, transp, fix1, fix2, inv;
+        int trav, bitmask, shadow, aa, k;
+    };
+
+    SavedRenderState saveState() const {
+        return {
+            current_scene, use_ctss, use_ser, use_transparency,
+            fix_bitmask_spillover, fix_raymarch_jump, inverse_trans_march,
+            traversal_mode, bitmask_mode, shadow_mode, aa_factor, transparency_k
+        };
+    }
+
+    void restoreState(const SavedRenderState& s) {
+        current_scene = s.scene;
+        use_ctss = s.ctss;
+        use_ser = s.ser;
+        use_transparency = s.transp;
+        fix_bitmask_spillover = s.fix1;
+        fix_raymarch_jump = s.fix2;
+        inverse_trans_march = s.inv;
+        traversal_mode = s.trav;
+        bitmask_mode = s.bitmask;
+        shadow_mode = s.shadow;
+        aa_factor = s.aa;
+        transparency_k = s.k;
+        query_primed = false;
     }
 
     void runBenchmarkSuite() {
-        int saved_scene = current_scene;
-        bool saved_ctss = use_ctss;
-        bool saved_ser = use_ser;
-        int saved_aa = aa_factor;
-        bool saved_transp = use_transparency;
+        SavedRenderState saved = saveState();
 
         std::vector<int> scenes_to_run;
         if (benchmark_all_scenes) {
@@ -844,36 +995,28 @@ private:
 
         for (int sc : scenes_to_run) {
             applySceneDefaults(sc, false);
+            bool is_transp_scene = isTransparencyScene(sc);
+            auto variations = buildBenchmarkVariations(is_transp_scene, true);
+
             std::cout << "\n=====================================================================================================\n";
-            std::cout << "  GPU BENCHMARK SUITE (GL_TIME_ELAPSED) | Scene " << sc << ": " << sceneName(sc)
+            std::cout << "  GPU BENCHMARK SUITE (GL_TIME_ELAPSED, " << (isolated_benchmarks ? "ISOLATED" : "RUNTIME")
+                      << ") | Scene " << sc << ": " << sceneName(sc)
                       << " | Resolution: " << render_width << "x" << render_height
                       << " | Frames: " << benchmark_frames << "\n";
             std::cout << "=====================================================================================================\n";
 
             std::vector<BenchmarkStats> results;
-            bool is_transp_scene = (sc == SCENE_TRANSPARENCY || sc == SCENE_TRANSPARENCY_LAYERS ||
-                                    sc == SCENE_TRANSPARENCY_ROW || sc == SCENE_TRANSPARENCY_9LAYERS);
-
-            auto runStep = [&](const std::string& label, bool ctss, bool ser, int aa, bool transp) {
-                std::cout << "  Running " << std::left << std::setw(28) << label << "..." << std::flush;
-                BenchmarkStats st = benchmarkConfig(label, sc, ctss, ser, aa, transp, benchmark_frames);
+            for (const auto& v : variations) {
+                std::cout << "  Running " << std::left << std::setw(26) << v.label << "..." << std::flush;
+                BenchmarkStats st = benchmarkVariation(v, sc, benchmark_frames);
                 std::cout << " " << std::fixed << std::setprecision(2) << st.mean_ms << " ms ("
                           << std::setprecision(1) << st.fps << " FPS)\n";
                 results.push_back(st);
                 all_results.push_back(st);
-            };
-
-            runStep("Sphere Tracing (1spp)",   false, false, 1, false);
-            runStep("CTSS Only (1spp)",        true,  false, 1, false);
-            runStep("CTSS + SER (1spp)",       true,  true,  1, false);
-            if (is_transp_scene) {
-                runStep("CTSS + SER + K-Bitmask", true, true, 1, true);
             }
-            runStep("SSAA 2x2 (4spp)",         false, false, 2, false);
-            runStep("SSAA 4x4 (16spp)",        false, false, 4, false);
 
             std::cout << "\n-----------------------------------------------------------------------------------------------------\n";
-            std::cout << std::left  << std::setw(26) << "Method"
+            std::cout << std::left  << std::setw(24) << "Method"
                       << std::right << std::setw(11) << "Mean(ms)"
                       << std::setw(11) << "Med(ms)"
                       << std::setw(11) << "Min(ms)"
@@ -884,7 +1027,7 @@ private:
             std::cout << "-----------------------------------------------------------------------------------------------------\n";
 
             for (const auto& r : results) {
-                std::cout << std::left  << std::setw(26) << r.name
+                std::cout << std::left  << std::setw(24) << r.name
                           << std::right << std::fixed << std::setprecision(3)
                           << std::setw(11) << r.mean_ms
                           << std::setw(11) << r.median_ms
@@ -896,21 +1039,30 @@ private:
             }
             std::cout << "-----------------------------------------------------------------------------------------------------\n";
 
-            const auto& ctss_ser = results[2];
-            const auto& ssaa_4  = results[results.size() - 2];
-            const auto& ssaa_16 = results[results.size() - 1];
-            std::cout << "  Speedup CTSS+SER vs SSAA 2x2 (4spp):  "
-                      << std::fixed << std::setprecision(2) << (ssaa_4.mean_ms / ctss_ser.mean_ms) << "x\n"
-                      << "  Speedup CTSS+SER vs SSAA 4x4 (16spp): "
-                      << std::fixed << std::setprecision(2) << (ssaa_16.mean_ms / ctss_ser.mean_ms) << "x\n";
+            if (results.size() >= 5) {
+                const auto& ctss_ser = results[2];
+                const auto& ssaa_4  = results[results.size() - 2];
+                const auto& ssaa_16 = results[results.size() - 1];
+                std::cout << "  Speedup CTSS+SER vs SSAA 2x2 (4spp):  "
+                          << std::fixed << std::setprecision(2) << (ssaa_4.mean_ms / ctss_ser.mean_ms) << "x\n"
+                          << "  Speedup CTSS+SER vs SSAA 4x4 (16spp): "
+                          << std::fixed << std::setprecision(2) << (ssaa_16.mean_ms / ctss_ser.mean_ms) << "x\n";
+            }
         }
 
         if (!csv_output.empty()) {
             std::ofstream csv(csv_output);
             if (csv.is_open()) {
-                csv << "Scene,Method,Width,Height,Mean_ms,Median_ms,Min_ms,Max_ms,P95_ms,P99_ms,FPS\n";
+                csv << "Scene,VariantId,Method,CTSS,SER,Transp,Traversal,Bitmask,Shadow,AA,K,Isolated,"
+                       "Width,Height,Mean_ms,Median_ms,Min_ms,Max_ms,P95_ms,P99_ms,FPS\n";
                 for (const auto& r : all_results) {
-                    csv << sceneName(r.scene_id) << "," << r.name << "," << render_width << "," << render_height << ","
+                    csv << sceneName(r.scene_id) << "," << r.id << "," << r.name << ","
+                        << (r.use_ctss ? 1 : 0) << "," << (r.use_ser ? 1 : 0) << "," << (r.use_transp ? 1 : 0) << ","
+                        << traversalModeName(r.traversal_mode) << ","
+                        << bitmaskModeName(r.bitmask_mode) << ","
+                        << shadowModeName(r.shadow_mode) << ","
+                        << r.aa_factor << "," << r.k_depth << "," << (r.isolated ? 1 : 0) << ","
+                        << render_width << "," << render_height << ","
                         << r.mean_ms << "," << r.median_ms << "," << r.min_ms << ","
                         << r.max_ms << "," << r.p95_ms << "," << r.p99_ms << "," << r.fps << "\n";
                 }
@@ -920,12 +1072,89 @@ private:
             }
         }
 
-        current_scene = saved_scene;
-        use_ctss = saved_ctss;
-        use_ser = saved_ser;
-        aa_factor = saved_aa;
-        use_transparency = saved_transp;
-        query_primed = false;
+        restoreState(saved);
+    }
+
+    void runComparisonCapture(const std::string& outDir, float time_sec) {
+        SavedRenderState saved = saveState();
+        std::error_code ec;
+        std::filesystem::create_directories(outDir, ec);
+
+        std::vector<int> scenes_to_run;
+        if (benchmark_all_scenes) {
+            scenes_to_run = {
+                SCENE_PRIMITIVES, SCENE_TRANSPARENCY, SCENE_SPONZA,
+                SCENE_GRID_BOX, SCENE_TRANSPARENCY_LAYERS, SCENE_TRANSPARENCY_ROW,
+                SCENE_TRANSPARENCY_9LAYERS
+            };
+        } else {
+            scenes_to_run = { current_scene };
+        }
+
+        std::ofstream summary(outDir + "/properties_summary.txt");
+        int timingFrames = std::min(8, std::max(3, benchmark_frames));
+
+        for (int sc : scenes_to_run) {
+            applySceneDefaults(sc, false);
+            bool isTransp = isTransparencyScene(sc);
+            auto vars = buildBenchmarkVariations(isTransp, false);
+            std::vector<ImageRGB> panels;
+            panels.reserve(vars.size());
+
+            summary << "=== Scene " << sc << ": " << sceneName(sc)
+                    << " (" << render_width << "x" << render_height
+                    << ", K=" << transparency_k
+                    << ", Isolated=" << (isolated_benchmarks ? 1 : 0) << ") ===\n";
+
+            ImageRGB oldPanel, newPanel;
+            bool hasOld = false, hasNew = false;
+
+            for (const auto& v : vars) {
+                BenchmarkStats st = benchmarkVariation(v, sc, timingFrames);
+                renderFrameSync(time_sec, isolated_benchmarks ? &v : nullptr);
+                ImageRGB frame = readFBOTopDownRGB();
+
+                std::string title = "[" + std::string(sceneName(sc)) + "] " + v.label;
+                std::string props = v.propLine(transparency_k, st.mean_ms, st.fps);
+                ImageRGB labeled = attachLabeledHeader(frame, title, props);
+
+                std::string fname = outDir + "/s" + std::to_string(sc) + "_" + v.id + ".ppm";
+                labeled.savePPM(fname);
+                panels.push_back(labeled);
+
+                if (v.id == "05_old_legacy_jump" || (!isTransp && v.id == "01_sphere_trace")) {
+                    oldPanel = labeled;
+                    hasOld = true;
+                }
+                if (v.id == "12_new_invsdf_dynk_col" || (!isTransp && v.id == "03_ctss_ser")) {
+                    newPanel = labeled;
+                    hasNew = true;
+                }
+
+                summary << "  " << v.id << " | " << v.label
+                        << " | " << props << " -> " << fname << "\n";
+            }
+
+            int cols = isTransp ? 4 : 3;
+            ImageRGB grid = composeSideBySideGrid(panels, cols, 6);
+            std::string gridName = outDir + "/s" + std::to_string(sc) + "_side_by_side.ppm";
+            grid.savePPM(gridName);
+            if (scenes_to_run.size() == 1) {
+                grid.savePPM(outDir + "/side_by_side.ppm");
+            }
+            std::cout << "Saved side-by-side grid: " << gridName << " (" << panels.size() << " panels)\n";
+
+            if (hasOld && hasNew) {
+                ImageRGB pair = composeSideBySideGrid({oldPanel, newPanel}, 2, 6);
+                std::string pairName = outDir + "/s" + std::to_string(sc) + "_pair_old_vs_new.ppm";
+                pair.savePPM(pairName);
+                std::cout << "Saved Old vs New comparison pair: " << pairName << "\n";
+            }
+        }
+
+        summary.close();
+        std::cout << "Saved comparison summary: " << outDir << "/properties_summary.txt\n";
+        restoreState(saved);
     }
 
     void captureHighQualityScreenshot(const std::string& filename, float time_sec) {
@@ -994,9 +1223,9 @@ private:
             << " | SER: " << (use_ser ? "ON" : "OFF")
             << " | Transp: " << (use_transparency ? "ON" : "OFF")
             << " (K=" << transparency_k << ")"
-            << " | F1:" << (fix_bitmask_spillover ? "ON" : "OFF")
-            << " F2:" << (fix_raymarch_jump ? "ON" : "OFF")
-            << " F3:" << (inverse_trans_march ? "ON" : "OFF")
+            << " | Trav:" << traversalModeName(traversal_mode)
+            << " Mask:" << bitmaskModeName(bitmask_mode)
+            << " Shd:" << shadowModeName(shadow_mode)
             << " | AA: " << (aa_factor * aa_factor) << "spp"
             << " | GPU: " << std::fixed << std::setprecision(2) << avg_gpu_ms << " ms"
             << " | FPS: " << static_cast<int>(wall_fps);
@@ -1021,14 +1250,17 @@ private:
                   << "  [C]               Toggle CTSS (Cone-Traced Supersampling)\n"
                   << "  [E]               Toggle SER (Subpixel Edge Reconstruction)\n"
                   << "  [T]               Toggle K-Bitmasks Transparency\n"
-                  << "  [F1]              Toggle Fix 1 (K-Bitmask per-bit spillover)\n"
-                  << "  [F2]              Toggle Fix 2 (Raymarch jump continue + hardHit ID guard)\n"
-                  << "  [F3]              Toggle Inverse-SDF Precision-Convergence Pass-Through\n"
+                  << "  [M]               Cycle Traversal mode (SingleSkip -> Jump0.18 -> SkipMask -> InverseSDF)\n"
+                  << "  [P]               Cycle Bitmask mode (Break -> Spillover -> DynMult)\n"
+                  << "  [O]               Cycle Shadow mode (Opaque -> Scalar -> Colored)\n"
+                  << "  [X]               Cycle curated comparison preset\n"
+                  << "  [F1 / F2 / F3]    Legacy shortcuts for bitmask / jump / inverse-SDF\n"
                   << "  [A]               Cycle SSAA (1x1 -> 2x2 -> 3x3 -> 4x4)\n"
                   << "  [V / Shift+V]     Cycle 16:9 resolution (360p -> 540p -> 720p -> 900p -> 1080p -> 1440p -> 4K)\n"
                   << "  [Space]           Toggle camera auto-spin\n"
                   << "  [R]               Reset camera\n"
-                  << "  [B]               Run GPU benchmark suite for current scene\n"
+                  << "  [B]               Run isolated GPU benchmark suite for current scene\n"
+                  << "  [G]               Capture labeled side-by-side comparison screenshots (.ppm)\n"
                   << "  [S]               Save screenshot (.ppm)\n"
                   << "  [H]               Save high-quality screenshot (small steps <= 0.01 / 1x cone)\n"
                   << "  [ESC / Q]         Quit\n\n";
@@ -1049,13 +1281,18 @@ static void printUsage(const char* prog) {
               << "  --ctss <0|1>           Enable/disable CTSS (default: 1)\n"
               << "  --ser <0|1>            Enable/disable SER (default: 1)\n"
               << "  --transparency <0|1>   Override K-Bitmasks transparency toggle\n"
-              << "  --fix1 <0|1>           Enable/disable Fix 1: K-bitmask spillover (default: 1)\n"
-              << "  --fix2 <0|1>           Enable/disable Fix 2: raymarch jump/ID guard (default: 1)\n"
-              << "  --inv-march <0|1>      Enable/disable inverse-SDF transparent traversal (default: 1)\n"
+              << "  --traversal <0..3>     Traversal mode (0:SingleSkip, 1:Jump0.18, 2:SkipMask, 3:InverseSDF)\n"
+              << "  --bitmask <0..2>       Bitmask mode (0:Break, 1:Spillover, 2:DynMult)\n"
+              << "  --shadow <0..2>        Shadow mode (0:Opaque, 1:Scalar, 2:Colored)\n"
+              << "  --isolated <0|1>       Compile isolated per-variant GLSL programs in benchmark/compare (default: 1)\n"
+              << "  --fix1 <0|1>           Legacy alias for bitmask DynMult (default: 1)\n"
+              << "  --fix2 <0|1>           Legacy alias for SkipMask+ traversal (default: 1)\n"
+              << "  --inv-march <0|1>      Legacy alias for InverseSDF traversal (default: 1)\n"
               << "  --k <2..8>             Override K-Bitmasks K depth (default: scene-specific)\n"
               << "  --layers <XYZ>         3-digit layer visibility for Scene 6 (e.g. 111, 101)\n"
               << "  --aa <1..4>            Initial SSAA grid factor NxN (default: 1)\n"
               << "  --csv <path>           Save benchmark results to CSV\n"
+              << "  --compare-screenshots <dir> Capture labeled comparison PPMs + side-by-side grid to <dir>\n"
               << "  --screenshot <path>    Render a frame and save PPM screenshot\n"
               << "  --hq-screenshot <path> Render a high-quality frame (small steps) and save PPM\n"
               << "  -h, --help             Show help message\n";
@@ -1110,12 +1347,31 @@ int main(int argc, char** argv) {
         } else if (arg == "--transparency" && i + 1 < argc) {
             app.use_transparency = (std::stoi(argv[++i]) != 0);
             app.cli_transp_set = true;
+        } else if (arg == "--traversal" && i + 1 < argc) {
+            app.traversal_mode = std::clamp(std::stoi(argv[++i]), 0, 3);
+            app.fix_raymarch_jump = (app.traversal_mode >= TRAVERSAL_SKIP_MASK);
+            app.inverse_trans_march = (app.traversal_mode == TRAVERSAL_INVERSE_SDF);
+            app.cli_trav_set = true;
+        } else if (arg == "--bitmask" && i + 1 < argc) {
+            app.bitmask_mode = std::clamp(std::stoi(argv[++i]), 0, 2);
+            app.fix_bitmask_spillover = (app.bitmask_mode == BITMASK_DYNAMIC_MULT);
+            app.cli_bitmask_set = true;
+        } else if (arg == "--shadow" && i + 1 < argc) {
+            app.shadow_mode = std::clamp(std::stoi(argv[++i]), 0, 2);
+            app.cli_shadow_set = true;
+        } else if (arg == "--isolated" && i + 1 < argc) {
+            app.isolated_benchmarks = (std::stoi(argv[++i]) != 0);
         } else if (arg == "--fix1" && i + 1 < argc) {
             app.fix_bitmask_spillover = (std::stoi(argv[++i]) != 0);
+            app.bitmask_mode = app.fix_bitmask_spillover ? BITMASK_DYNAMIC_MULT : BITMASK_LEGACY_BREAK;
         } else if (arg == "--fix2" && i + 1 < argc) {
             app.fix_raymarch_jump = (std::stoi(argv[++i]) != 0);
+            app.traversal_mode = app.fix_raymarch_jump
+                ? (app.inverse_trans_march ? TRAVERSAL_INVERSE_SDF : TRAVERSAL_SKIP_MASK)
+                : TRAVERSAL_LEGACY_JUMP;
         } else if (arg == "--inv-march" && i + 1 < argc) {
             app.inverse_trans_march = (std::stoi(argv[++i]) != 0);
+            app.traversal_mode = app.inverse_trans_march ? TRAVERSAL_INVERSE_SDF : TRAVERSAL_SKIP_MASK;
         } else if (arg == "--k" && i + 1 < argc) {
             app.transparency_k = std::clamp(std::stoi(argv[++i]), 2, 8);
             app.cli_k_set = true;
@@ -1130,6 +1386,8 @@ int main(int argc, char** argv) {
             app.aa_factor = std::clamp(std::stoi(argv[++i]), 1, 4);
         } else if (arg == "--csv" && i + 1 < argc) {
             app.csv_output = argv[++i];
+        } else if (arg == "--compare-screenshots" && i + 1 < argc) {
+            app.compare_screenshots_dir = argv[++i];
         } else if (arg == "--screenshot" && i + 1 < argc) {
             app.screenshot_output = argv[++i];
         } else if (arg == "--hq-screenshot" && i + 1 < argc) {

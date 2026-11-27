@@ -33,10 +33,100 @@ uniform bool  u_show_trans_3;         // Layer 3 visibility (ID 103 Magenta)
 uniform int   u_max_steps;            // default 2048
 uniform bool  u_camera_static;        // default true
 uniform bool  u_hq_screenshot;        // true: tiny capped steps/jumps for HQ screenshot
-uniform bool  u_fix_bitmask_spillover;// true: multiplicative dynamic-K bitmasks
-uniform bool  u_fix_raymarch_jump;    // true: continue after jump + hardHitEntry ID guard
-uniform bool  u_inverse_trans_march;  // true: inverted SDF interior pass-through with precision convergence
+uniform bool  u_fix_bitmask_spillover;// legacy toggle compatibility -> dynamic mult bitmasks
+uniform bool  u_fix_raymarch_jump;    // legacy toggle compatibility -> jump continue + ID guard
+uniform bool  u_inverse_trans_march;  // legacy toggle compatibility -> inverse-SDF pass-through
+uniform int   u_traversal_mode;       // 0: LegacySingle, 1: LegacyJump, 2: SkipMask, 3: InverseSDF
+uniform int   u_bitmask_mode;         // 0: LegacyBreak, 1: FixedSpillover, 2: DynamicMult
+uniform int   u_shadow_mode;          // 0: Opaque, 1: ScalarTranslucent, 2: ColoredTranslucent
 uniform int   u_zero;                 // always 0 (prevents aggressive compiler loop unrolling)
+
+// Modular Strategy Modes
+#define TRAVERSAL_LEGACY_SINGLE    0
+#define TRAVERSAL_LEGACY_JUMP      1
+#define TRAVERSAL_SKIP_MASK        2
+#define TRAVERSAL_INVERSE_SDF      3
+
+#define BITMASK_LEGACY_BREAK       0
+#define BITMASK_FIXED_SPILLOVER    1
+#define BITMASK_DYNAMIC_MULT       2
+
+#define SHADOW_OPAQUE              0
+#define SHADOW_TRANSLUCENT_SCALAR  1
+#define SHADOW_TRANSLUCENT_COLOR   2
+
+#ifndef CTSS_ISOLATED_VARIANT
+#define CTSS_ISOLATED_VARIANT 0
+#endif
+
+#if CTSS_ISOLATED_VARIANT
+  #ifndef CTSS_CFG_USE_CTSS
+  #define CTSS_CFG_USE_CTSS 1
+  #endif
+  #ifndef CTSS_CFG_USE_SER
+  #define CTSS_CFG_USE_SER 1
+  #endif
+  #ifndef CTSS_CFG_USE_TRANSP
+  #define CTSS_CFG_USE_TRANSP 0
+  #endif
+  #ifndef CTSS_CFG_TRAVERSAL
+  #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
+  #endif
+  #ifndef CTSS_CFG_BITMASK
+  #define CTSS_CFG_BITMASK BITMASK_DYNAMIC_MULT
+  #endif
+  #ifndef CTSS_CFG_SHADOW
+  #define CTSS_CFG_SHADOW SHADOW_TRANSLUCENT_COLOR
+  #endif
+#endif
+
+bool ctssIsEnabled() {
+#if CTSS_ISOLATED_VARIANT
+    return (CTSS_CFG_USE_CTSS != 0);
+#else
+    return u_use_ctss;
+#endif
+}
+
+bool ctssSerIsEnabled() {
+#if CTSS_ISOLATED_VARIANT
+    return (CTSS_CFG_USE_CTSS != 0) && (CTSS_CFG_USE_SER != 0);
+#else
+    return u_use_ctss && u_use_ser;
+#endif
+}
+
+bool ctssTranspIsEnabled() {
+#if CTSS_ISOLATED_VARIANT
+    return (CTSS_CFG_USE_TRANSP != 0);
+#else
+    return u_use_transparency;
+#endif
+}
+
+int ctssTraversalMode() {
+#if CTSS_ISOLATED_VARIANT
+    return CTSS_CFG_TRAVERSAL;
+#else
+    return u_traversal_mode;
+#endif
+}
+
+int ctssBitmaskMode() {
+#if CTSS_ISOLATED_VARIANT
+    return CTSS_CFG_BITMASK;
+#else
+    return u_bitmask_mode;
+#endif
+}
+
+int ctssShadowMode() {
+#if CTSS_ISOLATED_VARIANT
+    return CTSS_CFG_SHADOW;
+#else
+    return u_shadow_mode;
+#endif
+}
 
 /* -------------------------------------------------------------------------- */
 // CTSS / SER / Shading Parameters (matching render_defs.cginc & shading_defs.cginc)
@@ -728,14 +818,14 @@ vec4 calcNormalH4(vec3 pos, float h) {
         grad += dir * d;
         laplacian += d;
     }
-    return vec4(normalize(grad), laplacian);
+    return (dot(grad, grad) > 1e-20) ? vec4(normalize(grad), laplacian) : vec4(0.0, 1.0, 0.0, 0.0);
 }
 
 /* -------------------------------------------------------------------------- */
 // Shading (shading.cginc)
 
 float getSampleAlpha(float id) {
-    if (!u_use_transparency)
+    if (!ctssTranspIsEnabled())
         return 1.0;
 #if SCENE == SCENE_TRANSPARENCY_9LAYERS
     if (id >= 100.5 && id <= 109.5)
@@ -752,7 +842,7 @@ float getSampleAlpha(float id) {
 }
 
 bool isTransparentSample(float id) {
-    return u_use_transparency && (id >= 100.0 && id <= 131.0);
+    return ctssTranspIsEnabled() && (id >= 100.0 && id <= 131.0);
 }
 
 int transLayerIdx(float id) {
@@ -785,32 +875,29 @@ vec3 transparentShadowFilter(float id, float penumbra) {
     return mix(atten, vec3(1.0), penumbra);
 }
 
-vec3 calcSoftshadow(vec3 ro, vec3 rd, float mint, float tmax, float selfId) {
-    int shadowSteps = u_hq_screenshot ? 192 : MAX_SHADOW_STEPS;
-    float minShadowStep = u_hq_screenshot ? 0.002 : MIN_SHADOW_STEP_SIZE;
-    float maxShadowStep = u_hq_screenshot ? 0.05 : MAX_SHADOW_STEP_SIZE;
+vec3 calcSoftshadowOpaque(vec3 ro, vec3 rd, float mint, float tmax, int shadowSteps, float minShadowStep, float maxShadowStep) {
+    float res = 1.0;
+    float t = mint;
+    for (int i = min(u_zero, 0); i < shadowSteps; i++) {
+        vec3 p = ro + rd * t;
+        float h = sdf(p).x;
+        float s = clamp(8.0 * h / t, 0.0, 1.0);
+        res = min(res, s * s * (3.0 - 2.0 * s));
 
-    if (!u_use_transparency) {
-        float res = 1.0;
-        float t = mint;
-        for (int i = min(u_zero, 0); i < shadowSteps; i++) {
-            vec3 p = ro + rd * t;
-            float h = sdf(p).x;
-            float s = clamp(8.0 * h / t, 0.0, 1.0);
-            res = min(res, s * s * (3.0 - 2.0 * s));
+        #ifdef GRID_TRACE
+        float d2cell = abs(sd2dBox(opRep(p, GRID).xz, 0.5 * GRID.xz));
+        t += clamp(sign(h) * min(max(d2cell, 0.01), abs(h)), minShadowStep, maxShadowStep);
+        #else
+        t += clamp(h, minShadowStep, maxShadowStep);
+        #endif
 
-            #ifdef GRID_TRACE
-            float d2cell = abs(sd2dBox(opRep(p, GRID).xz, 0.5 * GRID.xz));
-            t += clamp(sign(h) * min(max(d2cell, 0.01), abs(h)), minShadowStep, maxShadowStep);
-            #else
-            t += clamp(h, minShadowStep, maxShadowStep);
-            #endif
-
-            if (res < 0.004 || t > tmax) break;
-        }
-        return vec3(clamp(res, 0.0, 1.0));
+        if (res < 0.004 || t > tmax) break;
     }
+    return vec3(clamp(res, 0.0, 1.0));
+}
 
+vec3 calcSoftshadowTranslucent(vec3 ro, vec3 rd, float mint, float tmax, float selfId, int shadowMode,
+                               int shadowSteps, float minShadowStep, float maxShadowStep) {
     float opaqueRes = 1.0;
     float transPen[12];
     for (int k = 0; k < 12; k++) transPen[k] = 1.0;
@@ -859,18 +946,47 @@ vec3 calcSoftshadow(vec3 ro, vec3 rd, float mint, float tmax, float selfId) {
     while (tmp != 0u) {
         int idx = findLSB(tmp);
         tmp &= ~(1u << uint(idx));
-        totalTrans *= transparentShadowFilter(100.0 + float(idx), transPen[idx]);
+        float id = 100.0 + float(idx);
+        if (shadowMode == SHADOW_TRANSLUCENT_COLOR) {
+            totalTrans *= transparentShadowFilter(id, transPen[idx]);
+        } else {
+            float alpha = getSampleAlpha(id);
+            totalTrans *= mix(1.0 - alpha, 1.0, transPen[idx]);
+        }
     }
     return clamp(totalTrans, 0.0, 1.0);
+}
+
+vec3 calcSoftshadow(vec3 ro, vec3 rd, float mint, float tmax, float selfId) {
+    int shadowSteps = u_hq_screenshot ? 192 : MAX_SHADOW_STEPS;
+    float minShadowStep = u_hq_screenshot ? 0.002 : MIN_SHADOW_STEP_SIZE;
+    float maxShadowStep = u_hq_screenshot ? 0.05 : MAX_SHADOW_STEP_SIZE;
+
+#if CTSS_ISOLATED_VARIANT && (CTSS_CFG_USE_TRANSP == 0 || CTSS_CFG_SHADOW == SHADOW_OPAQUE)
+    return calcSoftshadowOpaque(ro, rd, mint, tmax, shadowSteps, minShadowStep, maxShadowStep);
+#elif CTSS_ISOLATED_VARIANT
+    return calcSoftshadowTranslucent(ro, rd, mint, tmax, selfId, CTSS_CFG_SHADOW, shadowSteps, minShadowStep, maxShadowStep);
+#else
+    if (!ctssTranspIsEnabled() || ctssShadowMode() == SHADOW_OPAQUE) {
+        return calcSoftshadowOpaque(ro, rd, mint, tmax, shadowSteps, minShadowStep, maxShadowStep);
+    }
+    return calcSoftshadowTranslucent(ro, rd, mint, tmax, selfId, ctssShadowMode(), shadowSteps, minShadowStep, maxShadowStep);
+#endif
 }
 
 float calcAO(vec3 pos, vec3 nor) {
     float occ = 0.0;
     float sca = 1.0;
+#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP != 0 && CTSS_CFG_SHADOW != SHADOW_OPAQUE)
+    bool useTranspAO = ctssTranspIsEnabled() && (ctssShadowMode() != SHADOW_OPAQUE);
+#else
+    bool useTranspAO = false;
+#endif
     for (int i = min(u_zero, 0); i < 5; i++) {
         float h = 0.01 + 0.12 * float(i) / 4.0;
         vec2 res = sdf(pos + h * nor);
-        occ += (h - res.x) * sca * getSampleAlpha(res.y);
+        float aoAlpha = useTranspAO ? getSampleAlpha(res.y) : 1.0;
+        occ += (h - res.x) * sca * aoAlpha;
         sca *= 0.95;
         if (occ > 0.35) break;
     }
@@ -1108,9 +1224,19 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     uint hitTransMask = 0u;
     uint passTransMask = 0u;
 
+    int travMode = ctssTraversalMode();
+
     for (int numSteps = min(u_zero, 0); numSteps < u_max_steps && t < TMAX && numSamples < CTSS_NUM_SAMPLES; numSteps++) {
         vec3 p = ro + rd * t;
-        vec2 h = querySDFMask(p, hitTransMask | passTransMask);
+        uint queryMask = 0u;
+        if (travMode == TRAVERSAL_LEGACY_SINGLE) {
+            queryMask = (hitTransMask != 0u) ? 0xFFFFFFFFu : 0u;
+        } else if (travMode == TRAVERSAL_INVERSE_SDF) {
+            queryMask = hitTransMask | passTransMask;
+        } else {
+            queryMask = hitTransMask;
+        }
+        vec2 h = querySDFMask(p, queryMask);
 
         float coneRad = t * tan_theta;
         float coneOcclusion = (1.0 - h.x / coneRad) * 0.5;
@@ -1120,7 +1246,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         bool hardHit = OCCLUSION_HARD < coneOcclusion;
         bool fullHit = OCCLUSION_STOP < coneOcclusion;
         // Detect border convergence by float32 precision margin when approaching a transparent surface
-        if (u_inverse_trans_march && isTransparentSample(h.y) && h.x <= eps) {
+        if (travMode == TRAVERSAL_INVERSE_SDF && isTransparentSample(h.y) && h.x <= eps) {
             hasHit = true;
             hardHit = true;
             fullHit = true;
@@ -1131,7 +1257,8 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         bool hardHitEntry = hardHit && !hardHitP;
 
         // Close an open transparent hit group and start a new opaque sample if the ray transitions onto an opaque surface
-        if (hasHit && !hitEntry && isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y)) {
+        if (travMode >= TRAVERSAL_SKIP_MASK && hasHit && !hitEntry &&
+            isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y)) {
             samples[numSamples].t_out = CONE_BACKTRACE_T(t, tan_theta);
             numSamples++;
             if (numSamples >= CTSS_NUM_SAMPLES) {
@@ -1161,7 +1288,8 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 
             if (hardHitEntry && !hasHardHit) {
                 hasHardHit = true;
-                if (!u_fix_raymarch_jump || (!hitEntry && abs(hP.y - h.y) < 0.1)) {
+                bool usePrevNormalPos = (travMode <= TRAVERSAL_LEGACY_JUMP) || (!hitEntry && abs(hP.y - h.y) < 0.1);
+                if (usePrevNormalPos) {
                     float t_s = tP + hP.x;
                     samples[numSamples].t_s = t_s;
                     samples[numSamples].position = ro + rd * t_s;
@@ -1183,7 +1311,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         if (fullHit) {
             if (isTransparentSample(h.y)) {
                 uint layerBit = transLayerBit(h.y);
-                if (u_inverse_trans_march) {
+                if (travMode == TRAVERSAL_INVERSE_SDF) {
                     if ((hitTransMask & layerBit) == 0u && (passTransMask & layerBit) == 0u) {
                         if (queryPassingMask(p, layerBit).x < 1e9) {
                             passTransMask |= layerBit;
@@ -1209,7 +1337,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         hasFullHit = true;
                         break;
                     }
-                } else {
+                } else if (travMode == TRAVERSAL_SKIP_MASK) {
                     float fallbackJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 1.0, 0.02);
                     if ((hitTransMask & layerBit) == 0u) {
                         if (queryPassingMask(p, layerBit).x < 1e9) {
@@ -1220,11 +1348,32 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         }
                         hasHitP = false;
                         hardHitP = false;
-                        if (u_fix_raymarch_jump) {
-                            tP = t;
-                            hP = vec2(1e10, -1.0);
-                            continue;
-                        }
+                        tP = t;
+                        hP = vec2(1e10, -1.0);
+                        continue;
+                    } else {
+                        hasFullHit = true;
+                        break;
+                    }
+                } else if (travMode == TRAVERSAL_LEGACY_JUMP) {
+                    if ((hitTransMask & layerBit) == 0u) {
+                        hitTransMask |= layerBit;
+                        hasHitP = false;
+                        hardHitP = false;
+                        float legacyJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 1.0, 0.18);
+                        t += legacyJump;
+                    } else {
+                        hasFullHit = true;
+                        break;
+                    }
+                } else {
+                    // TRAVERSAL_LEGACY_SINGLE
+                    if (hitTransMask == 0u) {
+                        hitTransMask = 0xFFFFFFFFu;
+                        hasHitP = false;
+                        hardHitP = false;
+                        float singleJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 2.5, 0.08);
+                        t += singleJump;
                     } else {
                         hasFullHit = true;
                         break;
@@ -1246,7 +1395,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         float baseStep = max(stepSize, CONE_RAD_STEP_MULT * coneRad);
         #endif
 
-        if (u_inverse_trans_march && passTransMask != 0u) {
+        if (travMode == TRAVERSAL_INVERSE_SDF && passTransMask != 0u) {
             // Inverted SDF traversal inside active transparent layer(s): step by -dPass until exit border convergence
             vec2 hPass = queryPassingMask(p, passTransMask);
             if (hPass.x >= -eps) {
@@ -1293,7 +1442,8 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     vec3 normalSecondaryEdge = vec3(0.0);
     vec2 normal2dResolvedEdge = vec2(0.0);
 
-    if (u_use_ser && numSamples > 0) {
+#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_SER != 0)
+    if (ctssSerIsEnabled() && numSamples > 0) {
         SampleCTSS lastSample = samples[numSamples - 1];
         if (OCCLUSION_STOP < lastSample.occlusion) {
             float coneRadius = lastSample.t_s * tan_theta;
@@ -1342,6 +1492,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
             }
         }
     }
+#endif
 
     // Visibility mask & color accumulation
     #define MAX_K_MASKS 32
@@ -1350,9 +1501,12 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     int visibilityMask = 0;
     int k_masks[MAX_K_MASKS];
 
+    bool useTransp = ctssTranspIsEnabled();
+    int bitmaskMode = ctssBitmaskMode();
+
     // Evaluate dynamic K = ceil(1.0 / leastOpacityPart) across pixel samples
     int dynamicK = clamp(u_transparency_k, 2, MAX_K_MASKS);
-    if (u_use_transparency && u_fix_bitmask_spillover && numSamples > 0) {
+    if (useTransp && bitmaskMode == BITMASK_DYNAMIC_MULT && numSamples > 0) {
         float transmittance = 1.0;
         float leastOpacityPart = 1.0;
         for (int s = min(u_zero, 0); s < numSamples; s++) {
@@ -1392,10 +1546,10 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         int visibilityMaskCrt = getVisibilityMask(smp.occlusion, nor2d);
         float weight = 0.0;
 
-        if (u_use_transparency) {
+        if (useTransp) {
             float alpha = getSampleAlpha(smp.id);
             int totalAddedBits = 0;
-            if (u_fix_bitmask_spillover) {
+            if (bitmaskMode == BITMASK_DYNAMIC_MULT) {
                 // Multiplicative K-bitmasks accumulation: each layer claims alpha of the remaining free slots per bit
                 int assigned = 0;
                 for (int m = 0; m < dynamicK; m++) {
@@ -1411,7 +1565,22 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         totalAddedBits += L_m * bitCount(uint(bitsAtM));
                     }
                 }
+            } else if (bitmaskMode == BITMASK_FIXED_SPILLOVER) {
+                int L = (alpha >= 0.99) ? dynamicK : max(1, int(round(alpha * float(dynamicK))));
+                for (int l = 0; l < L; l++) {
+                    int remaining = visibilityMaskCrt;
+                    for (int k = 0; k < dynamicK; k++) {
+                        int available = remaining & (~k_masks[k]);
+                        if (available != 0) {
+                            k_masks[k] |= available;
+                            totalAddedBits += bitCount(uint(available));
+                            remaining &= ~available;
+                            if (remaining == 0) break;
+                        }
+                    }
+                }
             } else {
+                // BITMASK_LEGACY_BREAK
                 int L = (alpha >= 0.99) ? dynamicK : max(1, int(round(alpha * float(dynamicK))));
                 for (int l = 0; l < L; l++) {
                     for (int k = 0; k < dynamicK; k++) {
@@ -1438,7 +1607,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 
     if (!hasFullHit) {
         float bgWeight;
-        if (u_use_transparency) {
+        if (useTransp) {
             int totalOccupied = 0;
             for (int k = 0; k < dynamicK; k++) {
                 totalOccupied += bitCount(uint(k_masks[k]));
@@ -1457,10 +1626,16 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 }
 
 vec3 render(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
+#if CTSS_ISOLATED_VARIANT && (CTSS_CFG_USE_CTSS == 0)
+    return sphereTraceBaseline(ro, rd, tan_theta, rdx, rdy);
+#elif CTSS_ISOLATED_VARIANT
+    return renderCTSS(ro, rd, tan_theta, rdx, rdy);
+#else
     if (!u_use_ctss) {
         return sphereTraceBaseline(ro, rd, tan_theta, rdx, rdy);
     }
     return renderCTSS(ro, rd, tan_theta, rdx, rdy);
+#endif
 }
 
 mat3 setCamera(vec3 ro, vec3 ta, float cr) {

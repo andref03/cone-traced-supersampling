@@ -13,10 +13,16 @@ Shader "Unlit/transparency_layers"
         _CAMERA_SPIN ("CAMERA_SPIN", Range(0.0001, 1.0)) = 0.025
 
         [Header(Transparency Settings)]
+        [Toggle] _USE_CTSS ("Enable CTSS", Float) = 1
         [Toggle] _USE_TRANSPARENCY ("Enable Transparency (K-Bitmasks)", Float) = 1
-        _TRANSPARENCY_K ("Transparency K Levels (2..8)", Int) = 4
+        _TRANSPARENCY_K ("Transparency K Levels (2..16)", Int) = 4
         _TRANSPARENT_ALPHA_1 ("Glass Sphere Opacity (ID 101)", Range(0.05, 0.95)) = 0.35
         _TRANSPARENT_ALPHA_2 ("Glass Box Opacity (ID 102)", Range(0.05, 0.95)) = 0.35
+
+        [Header(Modular Strategy Modes (Custom Variant))]
+        _TRAVERSAL_MODE ("Traversal (0:Single 1:Jump 2:Skip 3:InvSDF)", Int) = 3
+        _BITMASK_MODE ("Bitmask (0:Break 1:Spillover 2:DynMult)", Int) = 2
+        _SHADOW_MODE ("Shadow (0:Opaque 1:Scalar 2:Colored)", Int) = 2
 
         [Header(Subpixel Edge Resolve)]
         [Toggle] _USE_SUBPIXEL_EDGE_RESOLVE ("Use SER", Float) = 1
@@ -40,6 +46,7 @@ Shader "Unlit/transparency_layers"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile _CTSS_VAR_NEW_INVSDF_DYNK_COL _CTSS_VAR_SPHERE_TRACE _CTSS_VAR_CTSS_ONLY _CTSS_VAR_CTSS_SER _CTSS_VAR_OLD_SINGLE_SKIP _CTSS_VAR_OLD_LEGACY_JUMP _CTSS_VAR_ABL_SKIP_BREAK_OPQ _CTSS_VAR_MID_SPILLOVER _CTSS_VAR_NEW_SKIP_DYNK_COL _CTSS_VAR_ABL_INVSDF_BREAK_OPQ _CTSS_VAR_ABL_INVSDF_SPILL_COL _CTSS_VAR_ABL_INVSDF_DYNK_OPQ _CTSS_VAR_CUSTOM
 
             // vertex and fragment shaders
             #include "utils/vertex_fragment.cginc"

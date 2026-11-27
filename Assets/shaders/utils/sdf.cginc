@@ -5,6 +5,7 @@
 
 #include "scenes.cginc"
 #include "math.cginc"
+#include "ctss_types.cginc"
 
 #if SCENE == SCENE_SHOWCASE
 #include "sdfs/sdf_showcase.cginc"
@@ -26,21 +27,57 @@
 #include "sdfs/sdf_transparency_layers.cginc"
 #elif SCENE == SCENE_TRANSPARENCY_ROW
 #include "sdfs/sdf_transparency_row.cginc"
+#elif SCENE == SCENE_TRANSPARENCY_9LAYERS
+#include "sdfs/sdf_transparency_9layers.cginc"
 #else
 #include "sdfs/sdf_primitives.cginc"
 #endif
 
-#if SCENE == SCENE_TRANSPARENCY_ROW
-float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return sdf_query(p, hitL1, hitL2, hitL3); }
-#elif SCENE == SCENE_TRANSPARENCY_LAYERS
-float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return sdf_query(p, hitL1, hitL2); }
-#elif SCENE == SCENE_TRANSPARENCY
-float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return sdf_query(p, hitL1, hitL2); }
+// Unified bitmask-based scene query abstraction across all scenes
+#if SCENE == SCENE_TRANSPARENCY_9LAYERS
+float2 querySDFMask(in float3 p, uint skipMask) { return sdf_query_mask_9(p, skipMask); }
+float2 queryPassingMask(in float3 p, uint passMask) { return sdf_passing_mask_9(p, passMask); }
+#elif SCENE == SCENE_TRANSPARENCY_ROW
+float2 querySDFMask(in float3 p, uint skipMask)
+{
+    bool hitL1 = (skipMask & (1u << 2u)) != 0u;
+    bool hitL2 = (skipMask & (1u << 1u)) != 0u;
+    bool hitL3 = (skipMask & (1u << 3u)) != 0u;
+    return sdf_query(p, hitL1, hitL2, hitL3);
+}
+float2 queryPassingMask(in float3 p, uint passMask)
+{
+    float2 res = float2(1e10, -1.0);
+    if ((passMask & (1u << 2u)) != 0u && _SHOW_TRANS_1 > 0.5) res = opU(res, sdf_trans1(p));
+    if ((passMask & (1u << 1u)) != 0u && _SHOW_TRANS_2 > 0.5) res = opU(res, sdf_trans2(p));
+    if ((passMask & (1u << 3u)) != 0u && _SHOW_TRANS_3 > 0.5) res = opU(res, sdf_trans3(p));
+    return res;
+}
+#elif SCENE == SCENE_TRANSPARENCY_LAYERS || SCENE == SCENE_TRANSPARENCY
+float2 querySDFMask(in float3 p, uint skipMask)
+{
+    bool hitL1 = (skipMask & (1u << 2u)) != 0u;
+    bool hitL2 = (skipMask & (1u << 1u)) != 0u;
+    return sdf_query(p, hitL1, hitL2);
+}
+float2 queryPassingMask(in float3 p, uint passMask)
+{
+    float2 res = float2(1e10, -1.0);
+    if ((passMask & (1u << 2u)) != 0u) res = opU(res, sdf_trans1(p));
+    if ((passMask & (1u << 1u)) != 0u) res = opU(res, sdf_trans2(p));
+    return res;
+}
 #else
 float2 sdf_opaque(in float3 p) { return sdf(p); }
-float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3) { return (hitL1 || hitL2 || hitL3) ? sdf_opaque(p) : sdf(p); }
+float2 querySDFMask(in float3 p, uint skipMask) { return (skipMask != 0u) ? sdf_opaque(p) : sdf(p); }
+float2 queryPassingMask(in float3 p, uint passMask) { return float2(1e10, -1.0); }
 #endif
 
+float2 querySDF(in float3 p, in bool hitL1, in bool hitL2, in bool hitL3)
+{
+    uint mask = (hitL1 ? (1u << 2u) : 0u) | (hitL2 ? (1u << 1u) : 0u) | (hitL3 ? (1u << 3u) : 0u);
+    return querySDFMask(p, mask);
+}
 float2 querySDF(in float3 p, in bool hitL1, in bool hitL2) { return querySDF(p, hitL1, hitL2, false); }
 
 /* ---------------------------------------- */
@@ -60,7 +97,9 @@ float4 calcNormalH4( float3 pos, const float h ) // for function f(p)
     float h4 = sdf(pos - k.yxy).x;
     float h5 = sdf(pos + k.yyx).x;
     float h6 = sdf(pos - k.yyx).x;
-    return float4(normalize( float3(h1 - h2, h3 - h4, h5 - h6)), h1 + h2 + h3 + h4 + h5 + h6 - 6.0 * h0);
+    float3 grad = float3(h1 - h2, h3 - h4, h5 - h6);
+    float3 n = (dot(grad, grad) > 1e-20) ? normalize(grad) : float3(0.0, 1.0, 0.0);
+    return float4(n, h1 + h2 + h3 + h4 + h5 + h6 - 6.0 * h0);
 }
 
 // https://iquilezles.org/articles/normalsSDF/
@@ -78,10 +117,11 @@ float3 calcNormalH( float3 pos, const float h ) // for function f(p)
 float3 calcNormalH( float3 pos, const float h ) // for function f(p)
 {
     const float2 k = float2(1., -1.);
-    return normalize( k.xyy * sdf( pos + k.xyy * h ).x +
-                      k.yyx * sdf( pos + k.yyx * h ).x +
-                      k.yxy * sdf( pos + k.yxy * h ).x +
-                      k.xxx * sdf( pos + k.xxx * h ).x );
+    float3 grad = k.xyy * sdf( pos + k.xyy * h ).x +
+                  k.yyx * sdf( pos + k.yyx * h ).x +
+                  k.yxy * sdf( pos + k.yxy * h ).x +
+                  k.xxx * sdf( pos + k.xxx * h ).x;
+    return (dot(grad, grad) > 1e-20) ? normalize(grad) : float3(0.0, 1.0, 0.0);
 }
 #elif NORMAL_IMPL==NORMAL_IMPL_SHADERTOY
 float3 calcNormalH( float3 pos, const float h )
@@ -92,9 +132,8 @@ float3 calcNormalH( float3 pos, const float h )
     {
         float3 e = 0.5773 * (2. * float3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.);
         n += e * sdf(pos + h * e).x;
-        //if( n.x+n.y+n.z>100. ) break;
     }
-    return normalize(n);
+    return (dot(n, n) > 1e-20) ? normalize(n) : float3(0.0, 1.0, 0.0);
 }
 #endif
 
