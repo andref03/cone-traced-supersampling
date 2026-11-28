@@ -255,14 +255,22 @@ void traceCTSSSamples(
                 bool exitedAll = false;
                 if (hPass.x >= -eps)
                 {
-                    UNITY_LOOP
-                    for (int idx = 1; idx <= 11; idx++)
+                    if ((passTransMask & (passTransMask - 1u)) == 0u)
                     {
-                        uint b = (1u << (uint)idx);
-                        if ((passTransMask & b) != 0u && queryPassingMask(p, b).x >= -eps)
+                        hitTransMask |= passTransMask;
+                        passTransMask = 0u;
+                    }
+                    else
+                    {
+                        UNITY_LOOP
+                        for (int idx = 1; idx <= 11; idx++)
                         {
-                            passTransMask &= ~b;
-                            hitTransMask |= b;
+                            uint b = (1u << (uint)idx);
+                            if ((passTransMask & b) != 0u && queryPassingMask(p, b).x >= -eps)
+                            {
+                                passTransMask &= ~b;
+                                hitTransMask |= b;
+                            }
                         }
                     }
                     if (passTransMask == 0u)

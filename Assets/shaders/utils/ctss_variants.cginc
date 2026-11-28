@@ -4,14 +4,14 @@
 #include "ctss_types.cginc"
 #include "scenes.cginc"
 
-// Branch: feat/unity-skipmask-dynk
+// Branch: feat/unity-invsdf-v2 (branched from working feat/unity-skipmask-dynk)
 // Single shader binary per scene (zero #pragma multi_compile variants).
-// Strategies are fixed at compile time to SkipMask + DynK + ColoredShad,
+// Strategies are fixed at compile time to InvSDF + DynK + ColoredShad,
 // while CTSS / SER / Transparency toggles remain switchable cleanly via uniforms.
 
 #define CTSS_ISOLATED_VARIANT 0
 
-#define CTSS_FIXED_TRAVERSAL TRAVERSAL_SKIP_MASK
+#define CTSS_FIXED_TRAVERSAL TRAVERSAL_INVERSE_SDF
 #define CTSS_FIXED_BITMASK   BITMASK_DYNAMIC_MULT
 #define CTSS_FIXED_SHADOW    SHADOW_TRANSLUCENT_COLOR
 
