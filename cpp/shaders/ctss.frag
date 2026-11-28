@@ -41,6 +41,32 @@ uniform int   u_bitmask_mode;         // 0: LegacyBreak, 1: FixedSpillover, 2: D
 uniform int   u_shadow_mode;          // 0: Opaque, 1: ScalarTranslucent, 2: ColoredTranslucent
 uniform int   u_zero;                 // always 0 (prevents aggressive compiler loop unrolling)
 
+#ifdef CTSS_ENABLE_INSPECT
+struct InspectSampleGPU {
+    vec4  geom;    // id, t_in, t_s, t_out
+    vec4  metrics; // occlusion, weight, alpha, 0
+    vec4  nor;     // xyz normal
+    vec4  nor2d;   // xy 2D normal
+    vec4  color;   // rgb shaded color
+    uvec4 masks;   // visMask, claimedBits, claimedSlots, 0
+};
+
+layout(std430, binding = 0) buffer PixelInspectBuf {
+    int   insNumSamples;
+    int   insActiveK;
+    int   insNumSteps;
+    int   insHasFullHit;
+    int   insHasSecondaryEdge;
+    uint  insUnionMask;
+    float insFinalT;
+    float insBgWeight;
+    vec4  insFinalColor;
+    InspectSampleGPU insSamples[16];
+};
+
+uniform ivec2 u_inspect_pixel;
+#endif
+
 // Modular Strategy Modes
 #define TRAVERSAL_LEGACY_SINGLE    0
 #define TRAVERSAL_LEGACY_JUMP      1
@@ -1169,8 +1195,10 @@ vec3 sphereTraceBaseline(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) 
     float t = TMIN;
     float hitId = -1.0;
     bool hit = false;
+    int stepsTaken = 0;
 
     for (int i = min(u_zero, 0); i < u_max_steps && t < TMAX; i++) {
+        stepsTaken++;
         vec3 p = ro + rd * t;
         vec2 h = sdf(p);
 
@@ -1199,12 +1227,44 @@ vec3 sphereTraceBaseline(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) 
     }
 
     if (!hit) {
-        return clamp(FOG_COLOR - max(rd.y, 0.0) * 0.3, 0.0, 1.0);
+        vec3 bgCol = clamp(FOG_COLOR - max(rd.y, 0.0) * 0.3, 0.0, 1.0);
+#ifdef CTSS_ENABLE_INSPECT
+        if (ivec2(gl_FragCoord.xy) == u_inspect_pixel) {
+            insNumSamples = 0;
+            insActiveK = 1;
+            insNumSteps = stepsTaken;
+            insHasFullHit = 0;
+            insHasSecondaryEdge = 0;
+            insUnionMask = 0u;
+            insFinalT = t;
+            insBgWeight = 1.0;
+        }
+#endif
+        return bgCol;
     }
 
     vec3 pos = ro + rd * t;
     vec3 nor = calcNormal(pos);
-    return shadedColor(ro, rd, rdx, rdy, hitId, pos, nor);
+    vec3 outCol = shadedColor(ro, rd, rdx, rdy, hitId, pos, nor);
+#ifdef CTSS_ENABLE_INSPECT
+    if (ivec2(gl_FragCoord.xy) == u_inspect_pixel) {
+        insNumSamples = 1;
+        insActiveK = 1;
+        insNumSteps = stepsTaken;
+        insHasFullHit = 1;
+        insHasSecondaryEdge = 0;
+        insUnionMask = 0xFFFFFFFFu;
+        insFinalT = t;
+        insBgWeight = 0.0;
+        insSamples[0].geom    = vec4(hitId, t, t, t);
+        insSamples[0].metrics = vec4(1.0, 1.0, 1.0, 0.0);
+        insSamples[0].nor     = vec4(nor, 0.0);
+        insSamples[0].nor2d   = vec4(0.0);
+        insSamples[0].color   = vec4(outCol, 0.0);
+        insSamples[0].masks   = uvec4(0xFFFFFFFFu, 0xFFFFFFFFu, 1u, 0u);
+    }
+#endif
+    return outCol;
 }
 
 // Float32 precision convergence margin scaled with ray depth t
@@ -1226,8 +1286,10 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     uint passTransMask = 0u;
 
     int travMode = ctssTraversalMode();
+    int stepsTaken = 0;
 
     for (int numSteps = min(u_zero, 0); numSteps < u_max_steps && t < TMAX && numSamples < CTSS_NUM_SAMPLES; numSteps++) {
+        stepsTaken++;
         vec3 p = ro + rd * t;
         uint queryMask = 0u;
         if (travMode == TRAVERSAL_LEGACY_SINGLE) {
@@ -1547,6 +1609,10 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 
         int visibilityMaskCrt = getVisibilityMask(smp.occlusion, nor2d);
         float weight = 0.0;
+#ifdef CTSS_ENABLE_INSPECT
+        int claimedBits = 0;
+        int claimedSlots = 0;
+#endif
 
         if (useTransp) {
             float alpha = getSampleAlpha(smp.id);
@@ -1561,6 +1627,11 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         int freeSlots = dynamicK - m;
                         int L_m = (alpha >= 0.99) ? freeSlots : max(1, int(round(alpha * float(freeSlots))));
                         L_m = min(L_m, freeSlots);
+#ifdef CTSS_ENABLE_INSPECT
+                        claimedBits |= bitsAtM;
+                        claimedSlots = max(claimedSlots, L_m);
+                        visibilityMask |= bitsAtM;
+#endif
                         for (int j = 0; j < L_m; j++) {
                             k_masks[m + j] |= bitsAtM;
                         }
@@ -1575,6 +1646,11 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         int available = remaining & (~k_masks[k]);
                         if (available != 0) {
                             k_masks[k] |= available;
+#ifdef CTSS_ENABLE_INSPECT
+                            claimedBits |= available;
+                            claimedSlots++;
+                            visibilityMask |= available;
+#endif
                             totalAddedBits += bitCount(uint(available));
                             remaining &= ~available;
                             if (remaining == 0) break;
@@ -1589,6 +1665,11 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         int available = visibilityMaskCrt & (~k_masks[k]);
                         if (available != 0) {
                             k_masks[k] |= available;
+#ifdef CTSS_ENABLE_INSPECT
+                            claimedBits |= available;
+                            claimedSlots++;
+                            visibilityMask |= available;
+#endif
                             totalAddedBits += bitCount(uint(available));
                             break;
                         }
@@ -1597,18 +1678,33 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
             }
             weight = max(MIN_SAMPLE_WEIGHT, float(totalAddedBits) / float(dynamicK * 32));
         } else {
-            visibilityMaskCrt &= ~visibilityMask;
-            visibilityMask |= visibilityMaskCrt;
-            weight = max(MIN_SAMPLE_WEIGHT, float(bitCount(uint(visibilityMaskCrt))) / 32.0);
+            int added = visibilityMaskCrt & (~visibilityMask);
+            visibilityMask |= added;
+#ifdef CTSS_ENABLE_INSPECT
+            claimedBits = added;
+            claimedSlots = (added != 0) ? 1 : 0;
+#endif
+            weight = max(MIN_SAMPLE_WEIGHT, float(bitCount(uint(added))) / 32.0);
         }
 
         vec3 col = shadedColor(ro, rd, rdx, rdy, smp.id, smp.position, nor);
         colorTotal += weight * col;
         weightTotal += weight;
+
+#ifdef CTSS_ENABLE_INSPECT
+        if (ivec2(gl_FragCoord.xy) == u_inspect_pixel && i < 16) {
+            insSamples[i].geom    = vec4(smp.id, smp.t_in, smp.t_s, smp.t_out);
+            insSamples[i].metrics = vec4(smp.occlusion, weight, useTransp ? getSampleAlpha(smp.id) : 1.0, 0.0);
+            insSamples[i].nor     = vec4(nor, 0.0);
+            insSamples[i].nor2d   = vec4(nor2d, 0.0, 0.0);
+            insSamples[i].color   = vec4(col, 0.0);
+            insSamples[i].masks   = uvec4(uint(visibilityMaskCrt), uint(claimedBits), uint(claimedSlots), 0u);
+        }
+#endif
     }
 
+    float bgWeight = 0.0;
     if (!hasFullHit) {
-        float bgWeight;
         if (useTransp) {
             int totalOccupied = 0;
             for (int k = 0; k < dynamicK; k++) {
@@ -1624,6 +1720,18 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
     }
 
     colorTotal /= max(MIN_SAMPLE_WEIGHT, weightTotal);
+#ifdef CTSS_ENABLE_INSPECT
+    if (ivec2(gl_FragCoord.xy) == u_inspect_pixel) {
+        insNumSamples = min(numSamples, 16);
+        insActiveK = useTransp ? dynamicK : 1;
+        insNumSteps = stepsTaken;
+        insHasFullHit = hasFullHit ? 1 : 0;
+        insHasSecondaryEdge = hasSecondaryEdge ? 1 : 0;
+        insUnionMask = uint(visibilityMask);
+        insFinalT = t;
+        insBgWeight = bgWeight;
+    }
+#endif
     return colorTotal;
 }
 
@@ -1718,6 +1826,12 @@ void main() {
     // Gain & gamma (matching pixelColor in render.cginc)
     color = color * 3.0 / (2.5 + color);
     color = pow(color, vec3(0.4545));
+
+#ifdef CTSS_ENABLE_INSPECT
+    if (ivec2(gl_FragCoord.xy) == u_inspect_pixel) {
+        insFinalColor = vec4(color, 1.0);
+    }
+#endif
 
     FragColor = vec4(color, 1.0);
 }
