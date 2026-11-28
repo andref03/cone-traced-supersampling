@@ -55,21 +55,20 @@ int getVisibilityMask(float coneOcclusion, float2 nor)
 
 int bitCountOnes(int num)
 {
-    int count = 0;
-    for (int i = 0; i < 32; i++)
-    {
-        count += num & 1;
-        num = num >> 1;
-    }
-    return count;
+    // Branchless SWAR popcount (replaces 32-iteration loop)
+    uint x = (uint)num;
+    x = x - ((x >> 1) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    x = (x + (x >> 4)) & 0x0F0F0F0Fu;
+    return (int)((x * 0x01010101u) >> 24);
 }
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_BITMASK == BITMASK_DYNAMIC_MULT))
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_BITMASK == BITMASK_DYNAMIC_MULT)
 int computeDynamicK(sample_ctss samples[CTSS_NUM_SAMPLES + 1], int numSamples)
 {
     float transmittance = 1.0;
     float leastOpacityPart = 1.0;
-    for (int s = 0; s < numSamples; s++)
+    for (int s = min(_ZERO, 0); s < numSamples; s++)
     {
         float a = getSampleAlpha(samples[s].id);
         if (a < 0.99)
@@ -93,7 +92,7 @@ int computeDynamicK(sample_ctss samples[CTSS_NUM_SAMPLES + 1], int numSamples)
 }
 #endif
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_BITMASK == BITMASK_LEGACY_BREAK))
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_BITMASK == BITMASK_LEGACY_BREAK)
 float accumBitmaskLegacyBreak(inout int k_masks[MAX_K_MASKS], int activeK, int visibilityMaskCrt, float alpha)
 {
     int L = (alpha >= 0.99) ? activeK : max(1, (int)round(alpha * (float)activeK));
@@ -115,7 +114,7 @@ float accumBitmaskLegacyBreak(inout int k_masks[MAX_K_MASKS], int activeK, int v
 }
 #endif
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_BITMASK == BITMASK_FIXED_SPILLOVER))
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_BITMASK == BITMASK_FIXED_SPILLOVER)
 float accumBitmaskFixedSpillover(inout int k_masks[MAX_K_MASKS], int activeK, int visibilityMaskCrt, float alpha)
 {
     int L = (alpha >= 0.99) ? activeK : max(1, (int)round(alpha * (float)activeK));
@@ -138,7 +137,7 @@ float accumBitmaskFixedSpillover(inout int k_masks[MAX_K_MASKS], int activeK, in
 }
 #endif
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_BITMASK == BITMASK_DYNAMIC_MULT))
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_BITMASK == BITMASK_DYNAMIC_MULT)
 float accumBitmaskDynamicMult(inout int k_masks[MAX_K_MASKS], int activeK, int visibilityMaskCrt, float alpha)
 {
     int assigned = 0;
@@ -170,18 +169,10 @@ float accumulateSampleVisibility(
     int visibilityMaskCrt,
     float sampleId)
 {
-#if CTSS_ISOLATED_VARIANT
-    #if !CTSS_CFG_USE_TRANSP
-        visibilityMaskCrt &= ~visibilityMask;
-        visibilityMask |= visibilityMaskCrt;
-        return max(MIN_SAMPLE_WEIGHT, bitCountOnes(visibilityMaskCrt) / 32.);
-    #elif CTSS_CFG_BITMASK == BITMASK_LEGACY_BREAK
-        return accumBitmaskLegacyBreak(k_masks, activeK, visibilityMaskCrt, getSampleAlpha(sampleId));
-    #elif CTSS_CFG_BITMASK == BITMASK_FIXED_SPILLOVER
-        return accumBitmaskFixedSpillover(k_masks, activeK, visibilityMaskCrt, getSampleAlpha(sampleId));
-    #else
-        return accumBitmaskDynamicMult(k_masks, activeK, visibilityMaskCrt, getSampleAlpha(sampleId));
-    #endif
+#if !CTSS_SCENE_TRANSPARENT
+    visibilityMaskCrt &= ~visibilityMask;
+    visibilityMask |= visibilityMaskCrt;
+    return max(MIN_SAMPLE_WEIGHT, bitCountOnes(visibilityMaskCrt) / 32.);
 #else
     if (!ctssTransparencyIsEnabled())
     {
@@ -190,33 +181,25 @@ float accumulateSampleVisibility(
         return max(MIN_SAMPLE_WEIGHT, bitCountOnes(visibilityMaskCrt) / 32.);
     }
     float alpha = getSampleAlpha(sampleId);
-    int mode = ctssGetBitmaskMode();
-    if (mode == BITMASK_LEGACY_BREAK)
+    #if CTSS_FIXED_BITMASK == BITMASK_LEGACY_BREAK
         return accumBitmaskLegacyBreak(k_masks, activeK, visibilityMaskCrt, alpha);
-    if (mode == BITMASK_FIXED_SPILLOVER)
+    #elif CTSS_FIXED_BITMASK == BITMASK_FIXED_SPILLOVER
         return accumBitmaskFixedSpillover(k_masks, activeK, visibilityMaskCrt, alpha);
-    return accumBitmaskDynamicMult(k_masks, activeK, visibilityMaskCrt, alpha);
+    #else
+        return accumBitmaskDynamicMult(k_masks, activeK, visibilityMaskCrt, alpha);
+    #endif
 #endif
 }
 
 float computeBackgroundWeight(int visibilityMask, int k_masks[MAX_K_MASKS], int activeK)
 {
-#if CTSS_ISOLATED_VARIANT
-    #if !CTSS_CFG_USE_TRANSP
-        return 1.0 - bitCountOnes(visibilityMask) / 32.0;
-    #else
-        int totalOccupied = 0;
-        for (int k = 0; k < activeK; k++)
-        {
-            totalOccupied += bitCountOnes(k_masks[k]);
-        }
-        return max(0.0, 1.0 - (float)totalOccupied / (float)(activeK * 32));
-    #endif
+#if !CTSS_SCENE_TRANSPARENT
+    return 1.0 - bitCountOnes(visibilityMask) / 32.0;
 #else
     if (!ctssTransparencyIsEnabled())
         return 1.0 - bitCountOnes(visibilityMask) / 32.0;
     int totalOccupied = 0;
-    for (int k = 0; k < activeK; k++)
+    for (int k = min(_ZERO, 0); k < activeK; k++)
     {
         totalOccupied += bitCountOnes(k_masks[k]);
     }

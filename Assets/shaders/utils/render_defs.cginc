@@ -62,59 +62,45 @@ int _BITMASK_MODE = BITMASK_DYNAMIC_MULT;
 int _SHADOW_MODE = SHADOW_TRANSLUCENT_COLOR;
 
 /* ---------------------------------------- */
-// Strategy query helpers (compile-time constant in isolated variants, uniform in CUSTOM)
+// Strategy query helpers (fixed strategies compiled statically; CTSS/SER/Transp runtime toggleable)
+
+uniform int _ZERO;
 
 bool ctssIsEnabled()
 {
-#if CTSS_ISOLATED_VARIANT
-    return (CTSS_CFG_USE_CTSS != 0);
-#else
     return (_USE_CTSS > 0.5);
-#endif
 }
 
 bool ctssSerIsEnabled()
 {
-#if CTSS_ISOLATED_VARIANT
-    return (CTSS_CFG_USE_SER != 0);
-#else
     return _USE_SUBPIXEL_EDGE_RESOLVE;
-#endif
 }
 
 bool ctssTransparencyIsEnabled()
 {
-#if CTSS_ISOLATED_VARIANT
-    return (CTSS_CFG_USE_TRANSP != 0);
-#else
+#if CTSS_SCENE_TRANSPARENT
     return (_USE_TRANSPARENCY > 0.5);
+#else
+    return false;
 #endif
 }
 
 int ctssGetTraversalMode()
 {
-#if CTSS_ISOLATED_VARIANT
-    return CTSS_CFG_TRAVERSAL;
-#else
-    return _TRAVERSAL_MODE;
-#endif
+    return CTSS_FIXED_TRAVERSAL;
 }
 
 int ctssGetBitmaskMode()
 {
-#if CTSS_ISOLATED_VARIANT
-    return CTSS_CFG_BITMASK;
-#else
-    return _BITMASK_MODE;
-#endif
+    return CTSS_FIXED_BITMASK;
 }
 
 int ctssGetShadowMode()
 {
-#if CTSS_ISOLATED_VARIANT
-    return CTSS_CFG_SHADOW;
+#if CTSS_SCENE_TRANSPARENT
+    return CTSS_FIXED_SHADOW;
 #else
-    return _SHADOW_MODE;
+    return SHADOW_OPAQUE;
 #endif
 }
 

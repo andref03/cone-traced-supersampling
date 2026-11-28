@@ -21,22 +21,37 @@ float4 mainImage(in float2 pixel);
 sampler2D _MainTex;
 float4 _MainTex_ST;
 
+#ifdef CTSS_INSPECT_PASS
+uniform float4 _INSPECT_PIXEL;
+uniform float4 _INSPECT_SCREEN;
+static float2 _gInspectSlotUV;
+#endif
+
 v_out vert(v_in v)
 {
     v_out o;
     o.vertex = UnityObjectToClipPos(v.vertex);
+#ifdef CTSS_INSPECT_PASS
+    o.pixel = v.uv;
+#else
     o.pixel = ComputeScreenPos(o.vertex) * _ScreenParams.xy;
+#endif
     UNITY_TRANSFER_FOG(o, o.vertex);
     return o;
 }
 
+#ifdef CTSS_INSPECT_PASS
+float4 frag(v_out i) : SV_Target
+{
+    _gInspectSlotUV = i.pixel;
+    return mainImage(_INSPECT_PIXEL.xy);
+}
+#else
 fixed4 frag(v_out i) : SV_Target
 {
-    // sample the texture
     fixed4 col = mainImage(i.pixel);
-    // apply fog
-    // UNITY_APPLY_FOG(i.fogCoord, col);
     return col;
 }
+#endif
 
 #endif

@@ -1,5 +1,6 @@
 #include "gl_loader.hpp"
 #include "comparison_utils.hpp"
+#include "pixel_inspector.hpp"
 
 #include <algorithm>
 #include <array>
@@ -64,6 +65,7 @@ struct SceneUniforms {
     GLint loc_bitmask = -1;
     GLint loc_shadow = -1;
     GLint loc_zero = -1;
+    GLint loc_inspect_pixel = -1;
 };
 
 struct CachedProgram {
@@ -115,6 +117,15 @@ public:
     std::string screenshot_output;
     std::string hq_screenshot_output;
     std::string compare_screenshots_dir;
+    bool inspect_on_start = false;
+    int cli_inspect_x = 640;
+    int cli_inspect_y = 360;
+    std::string inspect_out_ppm;
+    bool pending_inspect = false;
+    int inspect_px = 0;
+    int inspect_py = 0;
+    bool has_inspect_hud = false;
+    bool inspect_mode = false;
     bool pending_screenshot = false;
     bool pending_hq_screenshot = false;
     bool pending_compare_screenshots = false;
@@ -162,6 +173,11 @@ private:
     GLuint vao = 0;
     GLuint fbo = 0;
     GLuint fbo_tex = 0;
+    GLuint inspect_ssbo = 0;
+    GLuint inspect_hud_fbo = 0;
+    GLuint inspect_hud_tex = 0;
+    int inspect_hud_w = 0;
+    int inspect_hud_h = 0;
     std::array<GLuint, 2> timer_queries = {0, 0};
     int query_idx = 0;
     bool query_primed = false;
@@ -176,6 +192,9 @@ public:
     ~CTSSApp() {
         if (window) {
             if (timer_queries[0]) glDeleteQueries(2, timer_queries.data());
+            if (inspect_ssbo) glDeleteBuffers(1, &inspect_ssbo);
+            if (inspect_hud_tex) glDeleteTextures(1, &inspect_hud_tex);
+            if (inspect_hud_fbo) glDeleteFramebuffers(1, &inspect_hud_fbo);
             if (fbo_tex) glDeleteTextures(1, &fbo_tex);
             if (fbo) glDeleteFramebuffers(1, &fbo);
             if (vao) glDeleteVertexArrays(1, &vao);
@@ -313,6 +332,13 @@ public:
 
         if (!compare_screenshots_dir.empty()) {
             runComparisonCapture(compare_screenshots_dir, 0.0f);
+            if (headless && !run_benchmark_on_start && !inspect_on_start) return;
+        }
+
+        if (inspect_on_start) {
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glViewport(0, 0, render_width, render_height);
+            inspectPixel(cli_inspect_x, cli_inspect_y, 0.0f);
             if (headless && !run_benchmark_on_start) return;
         }
 
@@ -363,6 +389,12 @@ public:
                 auto sec = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 runComparisonCapture("compare-" + std::to_string(sec), time_sec);
+                query_primed = false;
+            }
+
+            if (pending_inspect) {
+                pending_inspect = false;
+                inspectPixel(inspect_px, inspect_py, time_sec);
                 query_primed = false;
             }
 
@@ -442,6 +474,55 @@ private:
             dstX, dstY, dstX + dstW, dstY + dstH,
             GL_COLOR_BUFFER_BIT, GL_LINEAR
         );
+
+        if (has_inspect_hud && inspect_hud_fbo != 0 && dstW > 0 && dstH > 0) {
+            int cx = dstX + static_cast<int>(std::round((inspect_px + 0.5) * dstW / render_width));
+            int cy = dstY + static_cast<int>(std::round((inspect_py + 0.5) * dstH / render_height));
+            glEnable(GL_SCISSOR_TEST);
+            glClearColor(1.0f, 0.92f, 0.1f, 1.0f);
+            glScissor(std::max(0, cx - 8), std::max(0, cy - 1), 17, 2);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glScissor(std::max(0, cx - 1), std::max(0, cy - 8), 2, 17);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDisable(GL_SCISSOR_TEST);
+
+            int hudDstW = std::min(inspect_hud_w, fb_width - 16);
+            int hudDstH = std::min(inspect_hud_h, fb_height - 16);
+            if (hudDstW > 0 && hudDstH > 0) {
+                int hx1 = fb_width - 8;
+                int hx0 = hx1 - hudDstW;
+                int hy1 = fb_height - 8;
+                int hy0 = hy1 - hudDstH;
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, inspect_hud_fbo);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+                glBlitFramebuffer(
+                    0, 0, inspect_hud_w, inspect_hud_h,
+                    hx0, hy0, hx1, hy1,
+                    GL_COLOR_BUFFER_BIT, GL_NEAREST
+                );
+            }
+        }
+    }
+
+    void mapWindowCursorToRenderPixel(double xpos, double ypos, int& outPx, int& outPy) const {
+        double sx = static_cast<double>(fb_width) / std::max(1, width);
+        double sy = static_cast<double>(fb_height) / std::max(1, height);
+        double fbX = xpos * sx;
+        double fbY = static_cast<double>(fb_height) - 1.0 - ypos * sy;
+
+        float targetAspect = static_cast<float>(render_width) / static_cast<float>(render_height);
+        float winAspect = static_cast<float>(fb_width) / static_cast<float>(std::max(1, fb_height));
+        int dstX = 0, dstY = 0, dstW = fb_width, dstH = fb_height;
+        if (winAspect > targetAspect) {
+            dstW = static_cast<int>(std::round(fb_height * targetAspect));
+            dstX = (fb_width - dstW) / 2;
+        } else {
+            dstH = static_cast<int>(std::round(fb_width / targetAspect));
+            dstY = (fb_height - dstH) / 2;
+        }
+
+        outPx = std::clamp(static_cast<int>(std::floor((fbX - dstX) * render_width / std::max(1, dstW))), 0, render_width - 1);
+        outPy = std::clamp(static_cast<int>(std::floor((fbY - dstY) * render_height / std::max(1, dstH))), 0, render_height - 1);
     }
 
     void updateCameraFromKeyboard(float dt) {
@@ -501,10 +582,25 @@ private:
             }
         });
 
-        glfwSetMouseButtonCallback(window, [](GLFWwindow* win, int button, int action, int /*mods*/) {
+        glfwSetMouseButtonCallback(window, [](GLFWwindow* win, int button, int action, int mods) {
             auto* app = static_cast<CTSSApp*>(glfwGetWindowUserPointer(win));
+            bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
+            if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS) {
+                double xpos = 0.0, ypos = 0.0;
+                glfwGetCursorPos(win, &xpos, &ypos);
+                app->mapWindowCursorToRenderPixel(xpos, ypos, app->inspect_px, app->inspect_py);
+                app->pending_inspect = true;
+                return;
+            }
+            if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && (app->inspect_mode || ctrl)) {
+                double xpos = 0.0, ypos = 0.0;
+                glfwGetCursorPos(win, &xpos, &ypos);
+                app->mapWindowCursorToRenderPixel(xpos, ypos, app->inspect_px, app->inspect_py);
+                app->pending_inspect = true;
+                return;
+            }
             if (button == GLFW_MOUSE_BUTTON_LEFT) {
-                app->mouse_dragging = (action == GLFW_PRESS);
+                app->mouse_dragging = (action == GLFW_PRESS) && !app->inspect_mode && !ctrl;
             }
         });
 
@@ -522,8 +618,19 @@ private:
 
             switch (key) {
                 case GLFW_KEY_ESCAPE:
+                    if (app->has_inspect_hud || app->inspect_mode) {
+                        app->has_inspect_hud = false;
+                        app->inspect_mode = false;
+                    } else {
+                        glfwSetWindowShouldClose(win, GLFW_TRUE);
+                    }
+                    break;
                 case GLFW_KEY_Q:
                     glfwSetWindowShouldClose(win, GLFW_TRUE);
+                    break;
+                case GLFW_KEY_I:
+                    app->inspect_mode = !app->inspect_mode;
+                    std::cout << "Inspect Mode: " << (app->inspect_mode ? "ON (Left-Click pixel)" : "OFF (Right-Click / Ctrl+Click still inspects)") << "\n";
                     break;
                 case GLFW_KEY_1: app->switchScene(SCENE_PRIMITIVES); break;
                 case GLFW_KEY_2: app->switchScene(SCENE_TRANSPARENCY); break;
@@ -691,7 +798,8 @@ private:
     }
 
     static std::string injectVariantDefines(const std::string& fragSrc, int sceneId,
-                                            const VariationConfig* isolatedVar) {
+                                            const VariationConfig* isolatedVar,
+                                            bool enableInspect = false) {
         const std::string versionTag = "#version 430 core";
         size_t pos = fragSrc.find(versionTag);
         std::string defineBlock = "\n#define SCENE " + std::to_string(sceneId) + "\n";
@@ -699,6 +807,9 @@ private:
             defineBlock += isolatedVar->defineBlock();
         } else {
             defineBlock += "#define CTSS_ISOLATED_VARIANT 0\n";
+        }
+        if (enableInspect) {
+            defineBlock += "#define CTSS_ENABLE_INSPECT 1\n";
         }
         if (pos != std::string::npos) {
             size_t lineEnd = fragSrc.find('\n', pos);
@@ -741,11 +852,12 @@ private:
         return true;
     }
 
-    const CachedProgram* ensureVariantLoaded(int sceneId, const VariationConfig* isolatedVar) {
+    const CachedProgram* ensureVariantLoaded(int sceneId, const VariationConfig* isolatedVar, bool enableInspect = false) {
         int s = std::clamp(sceneId, 1, NUM_SCENES);
         std::string key = (isolatedVar != nullptr)
             ? isolatedVar->cacheKey(s)
             : ("RUNTIME_S" + std::to_string(s));
+        if (enableInspect) key += "_INSPECT";
 
         auto it = program_cache.find(key);
         if (it != program_cache.end()) {
@@ -753,7 +865,7 @@ private:
         }
 
         auto t0 = std::chrono::high_resolution_clock::now();
-        std::string fragSrc = injectVariantDefines(frag_src_base, s, isolatedVar);
+        std::string fragSrc = injectVariantDefines(frag_src_base, s, isolatedVar, enableInspect);
         std::string label = "shaders/ctss.frag [" + key + "]";
         GLuint fragShader = glCreateShader(GL_FRAGMENT_SHADER);
         if (!compileShader(fragShader, fragSrc, label)) {
@@ -806,6 +918,7 @@ private:
         u.loc_bitmask    = glGetUniformLocation(prog, "u_bitmask_mode");
         u.loc_shadow     = glGetUniformLocation(prog, "u_shadow_mode");
         u.loc_zero       = glGetUniformLocation(prog, "u_zero");
+        u.loc_inspect_pixel = glGetUniformLocation(prog, "u_inspect_pixel");
 
         auto t1 = std::chrono::high_resolution_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -821,8 +934,8 @@ private:
         return ensureVariantLoaded(sceneId, nullptr) != nullptr;
     }
 
-    void bindSceneUniforms(float time_sec, const VariationConfig* isolatedVar = nullptr) {
-        const CachedProgram* cp = ensureVariantLoaded(current_scene, isolatedVar);
+    void bindSceneUniforms(float time_sec, const VariationConfig* isolatedVar = nullptr, bool enableInspect = false) {
+        const CachedProgram* cp = ensureVariantLoaded(current_scene, isolatedVar, enableInspect);
         if (!cp) return;
         const SceneUniforms& u = cp->uniforms;
 
@@ -851,6 +964,75 @@ private:
         glUniform1i(u.loc_bitmask, bitmask_mode);
         glUniform1i(u.loc_shadow, shadow_mode);
         glUniform1i(u.loc_zero, 0);
+    }
+
+    void uploadInspectHudTexture(const ImageRGB& card) {
+        inspect_hud_w = card.width;
+        inspect_hud_h = card.height;
+        if (!inspect_hud_fbo) glGenFramebuffers(1, &inspect_hud_fbo);
+        if (!inspect_hud_tex) glGenTextures(1, &inspect_hud_tex);
+
+        std::vector<unsigned char> flipped(static_cast<size_t>(card.width) * card.height * 3);
+        for (int y = 0; y < card.height; y++) {
+            const unsigned char* src = &card.pixels[static_cast<size_t>(card.height - 1 - y) * card.width * 3];
+            unsigned char* dst = &flipped[static_cast<size_t>(y) * card.width * 3];
+            std::copy(src, src + card.width * 3, dst);
+        }
+
+        glBindTexture(GL_TEXTURE_2D, inspect_hud_tex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, card.width, card.height, 0, GL_RGB, GL_UNSIGNED_BYTE, flipped.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, inspect_hud_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, inspect_hud_tex, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    }
+
+    void inspectPixel(int px, int py, float time_sec) {
+        px = std::clamp(px, 0, std::max(0, render_width - 1));
+        py = std::clamp(py, 0, std::max(0, render_height - 1));
+        inspect_px = px;
+        inspect_py = py;
+
+        if (!inspect_ssbo) glGenBuffers(1, &inspect_ssbo);
+        PixelInspectData emptyData{};
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, inspect_ssbo);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(PixelInspectData), &emptyData, GL_DYNAMIC_READ);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, inspect_ssbo);
+
+        const CachedProgram* cp = ensureVariantLoaded(current_scene, nullptr, true);
+        if (!cp) return;
+        bindSceneUniforms(time_sec, nullptr, true);
+        if (cp->uniforms.loc_inspect_pixel >= 0) {
+            glUniform2i(cp->uniforms.loc_inspect_pixel, px, py);
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, render_width, render_height);
+        glBindVertexArray(vao);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(px, py, 1, 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_SCISSOR_TEST);
+
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        PixelInspectData data{};
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, inspect_ssbo);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(PixelInspectData), &data);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+
+        printPixelInspectReport(px, py, data, sceneName(current_scene));
+        ImageRGB card = renderInspectHudCard(px, py, data, sceneName(current_scene));
+        if (!inspect_out_ppm.empty()) {
+            card.savePPM(inspect_out_ppm);
+            std::cout << "Saved inspect card: " << inspect_out_ppm << "\n";
+        }
+        if (!headless) {
+            uploadInspectHudTexture(card);
+            has_inspect_hud = true;
+        }
     }
 
     double renderFramePipelined(float time_sec, const VariationConfig* isolatedVar = nullptr) {
@@ -1235,6 +1417,7 @@ private:
     static void printInteractiveHelp() {
         std::cout << "Interactive GLFW Mode Controls:\n"
                   << "  [Left Mouse Drag] Orbit camera\n"
+                  << "  [Right Click / I] Inspect pixel samples & 32-bit cone bitmask\n"
                   << "  [Arrow Keys]      Orbit camera (hold Shift for 2x speed)\n"
                   << "  [+ / -]           Adjust keyboard camera speed\n"
                   << "  [1-6]             Switch scene:\n"
@@ -1293,6 +1476,8 @@ static void printUsage(const char* prog) {
               << "  --aa <1..4>            Initial SSAA grid factor NxN (default: 1)\n"
               << "  --csv <path>           Save benchmark results to CSV\n"
               << "  --compare-screenshots <dir> Capture labeled comparison PPMs + side-by-side grid to <dir>\n"
+              << "  --inspect <x>,<y>      Run zero-overhead pixel sample inspector at (x,y) and print breakdown\n"
+              << "  --inspect-out <path>   Save visual inspector HUD card as PPM\n"
               << "  --screenshot <path>    Render a frame and save PPM screenshot\n"
               << "  --hq-screenshot <path> Render a high-quality frame (small steps) and save PPM\n"
               << "  -h, --help             Show help message\n";
@@ -1361,6 +1546,19 @@ int main(int argc, char** argv) {
             app.cli_shadow_set = true;
         } else if (arg == "--isolated" && i + 1 < argc) {
             app.isolated_benchmarks = (std::stoi(argv[++i]) != 0);
+        } else if (arg == "--inspect" && i + 1 < argc) {
+            std::string coords = argv[++i];
+            size_t comma = coords.find(',');
+            if (comma != std::string::npos) {
+                app.cli_inspect_x = std::stoi(coords.substr(0, comma));
+                app.cli_inspect_y = std::stoi(coords.substr(comma + 1));
+                app.inspect_on_start = true;
+            } else {
+                std::cerr << "Invalid --inspect format (expected <x>,<y>): " << coords << "\n";
+                return 1;
+            }
+        } else if (arg == "--inspect-out" && i + 1 < argc) {
+            app.inspect_out_ppm = argv[++i];
         } else if (arg == "--fix1" && i + 1 < argc) {
             app.fix_bitmask_spillover = (std::stoi(argv[++i]) != 0);
             app.bitmask_mode = app.fix_bitmask_spillover ? BITMASK_DYNAMIC_MULT : BITMASK_LEGACY_BREAK;

@@ -30,10 +30,7 @@ Shader "Unlit/sponza"
     }
     SubShader
     {
-        Tags
-        {
-            "RenderType"="Opaque"
-        }
+        Tags { "RenderType"="Opaque" }
         LOD 100
 
         Pass
@@ -41,79 +38,21 @@ Shader "Unlit/sponza"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile _CTSS_VAR_CTSS_SER _CTSS_VAR_CTSS_ONLY _CTSS_VAR_SPHERE_TRACE
-
-            //------------------------------------------------------------------
-
-            // Note:
-            // Modified by Anonymous Authors (2023) based on code for SDF primitives showcase by Inigo Quilez
-            // Original license from Inigo Quilez:
-
-            // The MIT License
-            // Copyright © 2013 Inigo Quilez
-            // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-            // A list of useful distance function to simple primitives. All
-            // these functions (except for ellipsoid) return an exact
-            // euclidean distance, meaning they produce a better SDF than
-            // what you'd get if you were constructing them from boolean
-            // operations.
-
-            // List of other 3D SDFs: https://www.shadertoy.com/playlist/43cXRl
-            // and http://iquilezles.org/www/articles/distfunctions/distfunctions.htm
-
-            //------------------------------------------------------------------
-
-            // vertex and fragment shaders
-            #include "utils/vertex_fragment.cginc"
-
-            #include "utils/scenes.cginc"
             #define SCENE SCENE_SPONZA
-            
-            // redeclare some shading parameters
-            #include "utils/shading_defs.cginc"
-            // #undef USE_SKY_SHADOW // sky shadows look bad in this scene, disable it
-            #undef SHADOWS_USE_VBBOX // the scene has no vertical BBOX
-            // #undef USE_CHECKERBOARD
-            #undef SUN_DIR
-            #define SUN_DIR normalize(float3(-0.1, 1.0, 0.75))
-            #undef SUN_COLOR
-            #define SUN_COLOR float3(1.0, 1.0, 1.0)
-            
-            #include "utils/render.cginc"
+            #include "utils/scene_entry.cginc"
+            ENDCG
+        }
 
-            // define a focal length for this scene
-            #define FOCAL_LENGTH 2.5
-
-            //------------------------------------------------------------------
-
-            float4 _MousePos;
-
-            float4 mainImage(in float2 pixel)
-            {
-                float time = 32. + _Time.y * 0.25;
-
-                // camera
-                float speed = 0.05; // how many spins per second
-                float spin = 0.025; // how much (%) of the circle we want to cover in one swing
-                float t = (0.5 + 0.5 * sin(2. * 6.28 * speed * time)) * clamp(spin, 0., 1.);
-                if (_CAMERA_STATIC)
-                    t *= 0.0;
-
-                float2 mo = _MousePos.xy + float2(-0.05, 0.15);
-
-                float3 ta = float3(-1.5, 0.5, 13.5);
-                float3 ro = ta + 0.1 * float3(0.1+sin(6.28 * (mo.x + t)), -0.1 - 1. * mo.y, cos(6.28 * (mo.x + t)));
-
-                // NOTE: sqrt(2. * dp * dp) = sqrt(2.) * dp; // dp = half pixel size
-                // NOTE: (sqrt(2.) * PIXEL_SIZE_MULT) modifies multiplier for pixel diagonal
-                float tan_theta = 2. * PIXEL_SIZE_MULT / _ScreenParams.y / FOCAL_LENGTH;
-
-                float3 color = pixelColor(pixel, ro, ta, tan_theta, FOCAL_LENGTH);
-
-                return float4(color, 1.);
-            }
-
+        Pass
+        {
+            Name "CTSSInspect"
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 4.5
+            #define CTSS_INSPECT_PASS 1
+            #define SCENE SCENE_SPONZA
+            #include "utils/scene_entry.cginc"
             ENDCG
         }
     }
