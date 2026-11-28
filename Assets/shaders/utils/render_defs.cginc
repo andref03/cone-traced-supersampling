@@ -64,11 +64,6 @@ int _SHADOW_MODE = SHADOW_TRANSLUCENT_COLOR;
 /* ---------------------------------------- */
 // Strategy query helpers (fixed strategies compiled statically; CTSS/SER/Transp runtime toggleable)
 
-#ifndef CTSS_ZERO_DEFINED
-#define CTSS_ZERO_DEFINED
-int ctssLoopZero() { return (_Time.y < -1000.0) ? 1 : 0; }
-#endif
-
 bool ctssIsEnabled()
 {
     return (_USE_CTSS > 0.5);

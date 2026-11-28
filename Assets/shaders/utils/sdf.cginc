@@ -84,11 +84,6 @@ float2 querySDF(in float3 p, in bool hitL1, in bool hitL2) { return querySDF(p, 
 
 #include "sdfs/normal_defs.cginc"
 
-#ifndef CTSS_ZERO_DEFINED
-#define CTSS_ZERO_DEFINED
-int ctssLoopZero() { return (_Time.y < -1000.0) ? 1 : 0; }
-#endif
-
 /* ---------------------------------------- */
 
 float4 calcNormalH4( float3 pos, const float h ) // for function f(p)
@@ -101,7 +96,8 @@ float4 calcNormalH4( float3 pos, const float h ) // for function f(p)
     float h0 = sdf(pos).x;
     float3 grad = float3(0.0, 0.0, 0.0);
     float laplacian = -6.0 * h0;
-    for (int i = ctssLoopZero(); i < 6; i++)
+    UNITY_LOOP
+    for (int i = 0; i < 6; i++)
     {
         float3 dir = kAxialDirs[i];
         float d = sdf(pos + dir * h).x;
@@ -143,7 +139,8 @@ float3 calcNormalH( float3 pos, const float h )
         float3( 0.5773,  0.5773,  0.5773)
     };
     float3 n = float3(0., 0., 0.);
-    for (int i = ctssLoopZero(); i < 4; i++)
+    UNITY_LOOP
+    for (int i = 0; i < 4; i++)
     {
         float3 e = kTetraDirs[i];
         n += e * sdf(pos + h * e).x;

@@ -79,7 +79,8 @@ float3 renderCTSSPipeline(const float3 ro, const float3 rd, const float tan_thet
         activeK = computeDynamicK(samples, numSamples);
     }
     #endif
-    for (int kz = ctssLoopZero(); kz < activeK; kz++)
+    UNITY_LOOP
+    for (int kz = 0; kz < activeK; kz++)
     {
         k_masks[kz] = 0;
     }
@@ -88,7 +89,8 @@ float3 renderCTSSPipeline(const float3 ro, const float3 rd, const float tan_thet
     float3 colorTotal = float3(0., 0., 0.);
     float weightTotal = 0.;
 
-    for (int i = ctssLoopZero(); i < numSamples; i++)
+    UNITY_LOOP
+    for (int i = 0; i < numSamples; i++)
     {
         sample_ctss sample = samples[i];
         float3 nor = calcNormal(sample.position);
@@ -150,8 +152,10 @@ float3 pixelColor(float2 pixel, float3 ro, float3 ta, float tan_theta, float foc
 
     int aa_factor = (int)(clamp(_AA_FACTOR, 1.0, MAX_AA_FACTOR));
 
-    for (int m = ctssLoopZero(); m < aa_factor; m++)
-    for (int n = ctssLoopZero(); n < aa_factor; n++)
+    UNITY_LOOP
+    for (int m = 0; m < aa_factor; m++)
+    UNITY_LOOP
+    for (int n = 0; n < aa_factor; n++)
     {
         float2 o = float2(float(m), float(n)) / float(aa_factor) - (0.5 - 1. / float(2 * aa_factor));
         float2 p = (2. * (pixel + o) - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
