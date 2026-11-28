@@ -66,7 +66,7 @@ int _SHADOW_MODE = SHADOW_TRANSLUCENT_COLOR;
 
 #ifndef CTSS_ZERO_DEFINED
 #define CTSS_ZERO_DEFINED
-uniform int _ZERO;
+int ctssLoopZero() { return (_Time.y < -1000.0) ? 1 : 0; }
 #endif
 
 bool ctssIsEnabled()

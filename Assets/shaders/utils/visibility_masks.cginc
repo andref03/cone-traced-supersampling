@@ -68,7 +68,7 @@ int computeDynamicK(sample_ctss samples[CTSS_NUM_SAMPLES + 1], int numSamples)
 {
     float transmittance = 1.0;
     float leastOpacityPart = 1.0;
-    for (int s = min(_ZERO, 0); s < numSamples; s++)
+    for (int s = ctssLoopZero(); s < numSamples; s++)
     {
         float a = getSampleAlpha(samples[s].id);
         if (a < 0.99)
@@ -199,7 +199,7 @@ float computeBackgroundWeight(int visibilityMask, int k_masks[MAX_K_MASKS], int 
     if (!ctssTransparencyIsEnabled())
         return 1.0 - bitCountOnes(visibilityMask) / 32.0;
     int totalOccupied = 0;
-    for (int k = min(_ZERO, 0); k < activeK; k++)
+    for (int k = ctssLoopZero(); k < activeK; k++)
     {
         totalOccupied += bitCountOnes(k_masks[k]);
     }

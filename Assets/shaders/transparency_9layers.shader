@@ -41,6 +41,7 @@ Shader "Unlit/transparency_9layers"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma target 4.5
             #define SCENE SCENE_TRANSPARENCY_9LAYERS
             #include "utils/scene_entry.cginc"
             ENDCG

@@ -10,7 +10,7 @@ float3 sphereTrace(const float3 ro, const float3 rd, const float tan_theta, cons
 {
     float tmax = TMAX;
     float t = tmin;
-    for (int i = min(_ZERO, 0); i < max_steps && t < tmax; i++)
+    for (int i = ctssLoopZero(); i < max_steps && t < tmax; i++)
     {
         float3 p = ro + rd * t;
         float2 h = sdf(p);
@@ -50,7 +50,7 @@ void traceCTSSSamples(
     out int numSteps,
     out float finalT)
 {
-    for (int initIdx = min(_ZERO, 0); initIdx <= CTSS_NUM_SAMPLES; initIdx++)
+    for (int initIdx = ctssLoopZero(); initIdx <= CTSS_NUM_SAMPLES; initIdx++)
     {
         samples[initIdx].position = float3(0., 0., 0.);
         samples[initIdx].t_in = 0.;
@@ -253,7 +253,7 @@ void traceCTSSSamples(
                 bool exitedAll = false;
                 if (hPass.x >= -eps)
                 {
-                    for (int idx = min(_ZERO, 0) + 1; idx <= 11; idx++)
+                    for (int idx = ctssLoopZero() + 1; idx <= 11; idx++)
                     {
                         uint b = (1u << (uint)idx);
                         if ((passTransMask & b) != 0u && queryPassingMask(p, b).x >= -eps)

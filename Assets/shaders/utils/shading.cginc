@@ -56,7 +56,7 @@ float3 calcSoftshadowOpaque(in float3 ro, in float3 rd, in float mint, in float 
 {
     float res = 1.;
     float t = mint;
-    for (int i = min(_ZERO, 0); i < MAX_SHADOW_STEPS; i++)
+    for (int i = ctssLoopZero(); i < MAX_SHADOW_STEPS; i++)
     {
         float3 p = ro + rd * t;
         float h = sdf(p).x;
@@ -86,7 +86,7 @@ float3 calcSoftshadowTranslucent(in float3 ro, in float3 rd, in float mint, in f
     uint skipMask = isTransparentSample(selfId) ? transLayerBit(selfId) : 0u;
 
     float t = mint;
-    for (int i = min(_ZERO, 0); i < MAX_SHADOW_STEPS; i++)
+    for (int i = ctssLoopZero(); i < MAX_SHADOW_STEPS; i++)
     {
         float3 p = ro + rd * t;
         float2 h = querySDFMask(p, skipMask);
@@ -174,7 +174,7 @@ float calcAO(in float3 pos, in float3 nor)
     bool alphaWeightedAO = false;
 #endif
 
-    for (int i = min(_ZERO, 0); i < 5; i++)
+    for (int i = ctssLoopZero(); i < 5; i++)
     {
         float h = 0.01 + 0.12 * float(i) / 4.;
         float2 res = sdf(pos + h * nor);
@@ -252,7 +252,7 @@ float3 shadedColor(
         float3 spe = float3(1., 1., 1.) * smoothstep(-0.2, 0.2, ref.y);
         spe *= dif;
         spe *= 0.04 + 0.96 * pow(clamp(1. + dot(nor, rd), 0., 1.), 5.);
-        spe *= lerp(SKY_COLOR * calcSoftshadow(pos, ref, 0.005, MAX_SHADOW_TRACE_T, m), 1., 0.1);
+        spe *= lerp(SKY_COLOR.x * calcSoftshadow(pos, ref, 0.005, MAX_SHADOW_TRACE_T, m), 1., 0.1);
         lin += col * 0.60 * dif * SKY_COLOR;
         lin += 1.0 * spe * SKY_COLOR * ks;
     }
