@@ -78,7 +78,7 @@ endif
 bin:
 	mkdir -p bin
 
-$(BIN): $(SRC) src/gl_loader.hpp $(GLFW_DEP) | bin
+$(BIN): $(SRC) src/gl_loader.hpp src/comparison_utils.hpp src/pixel_inspector.hpp $(GLFW_DEP) | bin
 	$(CXX) $(CXXFLAGS) $(GLFW_CFLAGS) $(SRC) -o $(BIN) $(GLFW_LIBS) $(GL_LIBS) -lm
 
 run: $(BIN)
