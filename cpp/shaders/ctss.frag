@@ -36,7 +36,7 @@ uniform bool  u_hq_screenshot;        // true: tiny capped steps/jumps for HQ sc
 uniform bool  u_fix_bitmask_spillover;// legacy toggle compatibility -> dynamic mult bitmasks
 uniform bool  u_fix_raymarch_jump;    // legacy toggle compatibility -> jump continue + ID guard
 uniform bool  u_inverse_trans_march;  // legacy toggle compatibility -> inverse-SDF pass-through
-uniform int   u_traversal_mode;       // 0: LegacySingle, 1: LegacyJump, 2: SkipMask, 3: InverseSDF
+uniform int   u_traversal_mode;       // 0: LegacySingle, 1: LegacyJump, 2: SkipMask, 3: InverseSDF, 4: SkipBorder
 uniform int   u_bitmask_mode;         // 0: LegacyBreak, 1: FixedSpillover, 2: DynamicMult
 uniform int   u_shadow_mode;          // 0: Opaque, 1: ScalarTranslucent, 2: ColoredTranslucent
 uniform int   u_zero;                 // always 0 (prevents aggressive compiler loop unrolling)
@@ -46,6 +46,7 @@ uniform int   u_zero;                 // always 0 (prevents aggressive compiler 
 #define TRAVERSAL_LEGACY_JUMP      1
 #define TRAVERSAL_SKIP_MASK        2
 #define TRAVERSAL_INVERSE_SDF      3
+#define TRAVERSAL_SKIP_BORDER      4
 
 #define BITMASK_LEGACY_BREAK       0
 #define BITMASK_FIXED_SPILLOVER    1
@@ -1246,7 +1247,8 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
         bool hardHit = OCCLUSION_HARD < coneOcclusion;
         bool fullHit = OCCLUSION_STOP < coneOcclusion;
         // Detect border convergence by float32 precision margin when approaching a transparent surface
-        if (travMode == TRAVERSAL_INVERSE_SDF && isTransparentSample(h.y) && h.x <= eps) {
+        if ((travMode == TRAVERSAL_INVERSE_SDF || travMode == TRAVERSAL_SKIP_BORDER) &&
+            isTransparentSample(h.y) && h.x <= eps) {
             hasHit = true;
             hardHit = true;
             fullHit = true;
@@ -1337,7 +1339,7 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         hasFullHit = true;
                         break;
                     }
-                } else if (travMode == TRAVERSAL_SKIP_MASK) {
+                } else if (travMode == TRAVERSAL_SKIP_MASK || travMode == TRAVERSAL_SKIP_BORDER) {
                     float fallbackJump = u_hq_screenshot ? max(coneRad * 1.0, 0.002) : max(coneRad * 1.0, 0.02);
                     if ((hitTransMask & layerBit) == 0u) {
                         if (queryPassingMask(p, layerBit).x < 1e9) {

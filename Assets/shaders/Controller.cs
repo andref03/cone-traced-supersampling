@@ -288,7 +288,7 @@ namespace shaders
 
                 if (GUILayout.Button($"Traversal: {customTrav}"))
                 {
-                    customTrav = (TraversalMode)(((int)customTrav + 1) % 4);
+                    customTrav = (TraversalMode)(((int)customTrav + 1) % 5);
                     ApplyActiveStateToMaterial();
                 }
                 if (GUILayout.Button($"Bitmask: {customMask}"))

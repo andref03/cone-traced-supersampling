@@ -110,7 +110,8 @@ void traceCTSSSamples(
         bool hardHit = OCCLUSION_HARD < coneOcclusion;
         bool fullHit = OCCLUSION_STOP < coneOcclusion;
 
-        if (transpOn && (travMode == TRAVERSAL_INVERSE_SDF) && isTransparentSample(h.y) && h.x <= eps)
+        if (transpOn && (travMode == TRAVERSAL_INVERSE_SDF || travMode == TRAVERSAL_SKIP_BORDER) &&
+            isTransparentSample(h.y) && h.x <= eps)
         {
             hasHit = true;
             hardHit = true;
@@ -121,7 +122,7 @@ void traceCTSSSamples(
         bool hitExit = !hasHit && hasHitP;
         bool hardHitEntry = hardHit && !hardHitP;
 
-        if ((travMode == TRAVERSAL_SKIP_MASK || travMode == TRAVERSAL_INVERSE_SDF) &&
+        if ((travMode >= TRAVERSAL_SKIP_MASK) &&
             hasHit && !hitEntry && isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y))
         {
             samples[numSamples].t_out = CONE_BACKTRACE_T(t, tan_theta);
@@ -211,7 +212,7 @@ void traceCTSSSamples(
                         handledTransparent = true; // legacy falls through without didJump reset
                     }
                 }
-                else if (travMode == TRAVERSAL_SKIP_MASK)
+                else if (travMode == TRAVERSAL_SKIP_MASK || travMode == TRAVERSAL_SKIP_BORDER)
                 {
                     if ((hitTransMask & layerBit) == 0u)
                     {

@@ -49,7 +49,7 @@ make run
 * **Key `E`**: Toggle Subpixel Edge Reconstruction (SER)
 * **Key `T`**: Toggle K-Bitmasks Transparency
 * **Key `F1` / `F2` / `F3`**: Legacy toggles (bitmask spillover / raymarch jump continue / inverse-SDF)
-* **Key `M`**: Cycle traversal strategy (`SingleSkip` $\rightarrow$ `Jump0.18` $\rightarrow$ `SkipMask` $\rightarrow$ `InverseSDF`)
+* **Key `M`**: Cycle traversal strategy (`SingleSkip` $\rightarrow$ `Jump0.18` $\rightarrow$ `SkipMask` $\rightarrow$ `InverseSDF` $\rightarrow$ `SkipBorder`)
 * **Key `P`**: Cycle bitmask accumulation strategy (`Break` $\rightarrow$ `Spillover` $\rightarrow$ `DynMult`)
 * **Key `O`**: Cycle shadow & AO strategy (`Opaque` $\rightarrow$ `Scalar` $\rightarrow$ `Colored`)
 * **Key `X`**: Cycle curated comparison presets interactively
@@ -97,5 +97,6 @@ Configurations evaluated (`3 x X` matrix, with Shadows locked to `SHADOW_TRANSLU
 2. **Row 1 (`SingleSkip`)**: `Break` / `Spillover` / `DynMult`
 3. **Row 2 (`Jump0.18`)**: `Break` / `Spillover` / `DynMult`
 4. **Row 3 (`SkipMask`)**: `Break` / `Spillover` / `DynMult`
-5. **Row 4 (`InvSDF`)**: `Break` / `Spillover` / `DynMult`
-6. **Row 5 (SSAA References)**: **SSAA 2x2 (4spp)** / **SSAA 4x4 (16spp)**
+5. **Row 4 (`Skip+Border`)**: `Break` / `Spillover` / `DynMult` (`SkipMask` + `h.x <= eps` border convergence)
+6. **Row 5 (`InvSDF`)**: `Break` / `Spillover` / `DynMult`
+7. **Row 6 (SSAA References)**: **SSAA 2x2 (4spp)** / **SSAA 4x4 (16spp)**

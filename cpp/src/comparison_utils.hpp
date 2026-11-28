@@ -17,6 +17,7 @@ enum TraversalMode : int {
     TRAVERSAL_LEGACY_JUMP   = 1,
     TRAVERSAL_SKIP_MASK     = 2,
     TRAVERSAL_INVERSE_SDF   = 3,
+    TRAVERSAL_SKIP_BORDER   = 4,
 };
 
 enum BitmaskMode : int {
@@ -50,6 +51,7 @@ inline const char* traversalModeName(int m) {
         case TRAVERSAL_LEGACY_JUMP:   return "Jump0.18";
         case TRAVERSAL_SKIP_MASK:     return "SkipMask";
         case TRAVERSAL_INVERSE_SDF:   return "InverseSDF";
+        case TRAVERSAL_SKIP_BORDER:   return "SkipBorder";
         default: return "Unknown";
     }
 }
@@ -158,19 +160,26 @@ inline std::vector<VariationConfig> buildBenchmarkVariations(bool isTranspScene,
                         TRAVERSAL_SKIP_MASK, BITMASK_FIXED_SPILLOVER, SHADOW_TRANSLUCENT_COLOR, 1});
         vars.push_back({"12_skip_dynk", "SkipMask + DynMult", true, true, true,
                         TRAVERSAL_SKIP_MASK, BITMASK_DYNAMIC_MULT, SHADOW_TRANSLUCENT_COLOR, 1});
-        // Row 4: InverseSDF
-        vars.push_back({"13_invsdf_break", "InvSDF + Break", true, true, true,
+        // Row 4: SkipBorder (SkipMask + h.x<=eps)
+        vars.push_back({"13_skipborder_break", "Skip+Border + Break", true, true, true,
+                        TRAVERSAL_SKIP_BORDER, BITMASK_LEGACY_BREAK, SHADOW_TRANSLUCENT_COLOR, 1});
+        vars.push_back({"14_skipborder_spill", "Skip+Border + Spill", true, true, true,
+                        TRAVERSAL_SKIP_BORDER, BITMASK_FIXED_SPILLOVER, SHADOW_TRANSLUCENT_COLOR, 1});
+        vars.push_back({"15_skipborder_dynk", "Skip+Border + DynMult", true, true, true,
+                        TRAVERSAL_SKIP_BORDER, BITMASK_DYNAMIC_MULT, SHADOW_TRANSLUCENT_COLOR, 1});
+        // Row 5: InverseSDF
+        vars.push_back({"16_invsdf_break", "InvSDF + Break", true, true, true,
                         TRAVERSAL_INVERSE_SDF, BITMASK_LEGACY_BREAK, SHADOW_TRANSLUCENT_COLOR, 1});
-        vars.push_back({"14_invsdf_spill", "InvSDF + Spill", true, true, true,
+        vars.push_back({"17_invsdf_spill", "InvSDF + Spill", true, true, true,
                         TRAVERSAL_INVERSE_SDF, BITMASK_FIXED_SPILLOVER, SHADOW_TRANSLUCENT_COLOR, 1});
-        vars.push_back({"15_invsdf_dynk", "InvSDF + DynMult", true, true, true,
+        vars.push_back({"18_invsdf_dynk", "InvSDF + DynMult", true, true, true,
                         TRAVERSAL_INVERSE_SDF, BITMASK_DYNAMIC_MULT, SHADOW_TRANSLUCENT_COLOR, 1});
     }
 
     if (includeSSAA) {
-        vars.push_back({"16_ssaa_2x2", "SSAA 2x2 (4spp)", false, false, false,
+        vars.push_back({"19_ssaa_2x2", "SSAA 2x2 (4spp)", false, false, false,
                         TRAVERSAL_INVERSE_SDF, BITMASK_DYNAMIC_MULT, SHADOW_OPAQUE, 2});
-        vars.push_back({"17_ssaa_4x4", "SSAA 4x4 (16spp)", false, false, false,
+        vars.push_back({"20_ssaa_4x4", "SSAA 4x4 (16spp)", false, false, false,
                         TRAVERSAL_INVERSE_SDF, BITMASK_DYNAMIC_MULT, SHADOW_OPAQUE, 4});
     }
     return vars;

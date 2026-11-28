@@ -9,7 +9,8 @@ namespace shaders
         LegacySingle = 0,
         LegacyJump = 1,
         SkipMask = 2,
-        InverseSdf = 3
+        InverseSdf = 3,
+        SkipBorder = 4
     }
 
     public enum BitmaskMode
@@ -53,6 +54,9 @@ namespace shaders
             "_CTSS_VAR_SKIP_BREAK",
             "_CTSS_VAR_SKIP_SPILL",
             "_CTSS_VAR_SKIP_DYNK",
+            "_CTSS_VAR_SKIPBORDER_BREAK",
+            "_CTSS_VAR_SKIPBORDER_SPILL",
+            "_CTSS_VAR_SKIPBORDER_DYNK",
             "_CTSS_VAR_INVSDF_BREAK",
             "_CTSS_VAR_INVSDF_SPILL",
             "_CTSS_VAR_INVSDF_DYNK",
@@ -204,7 +208,32 @@ namespace shaders
                         traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
                         ssaaFactor = 1
                     },
-                    // Row 4: InverseSDF x [LegacyBreak, FixedSpillover, DynamicMult]
+                    // Row 4: SkipBorder (SkipMask + h.x<=eps) x [LegacyBreak, FixedSpillover, DynamicMult]
+                    new CTSSVariationPreset
+                    {
+                        name = "Skip+Border + Break",
+                        keyword = "_CTSS_VAR_SKIPBORDER_BREAK",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.SkipBorder, bitmask = BitmaskMode.LegacyBreak, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    new CTSSVariationPreset
+                    {
+                        name = "Skip+Border + Spillover",
+                        keyword = "_CTSS_VAR_SKIPBORDER_SPILL",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.SkipBorder, bitmask = BitmaskMode.FixedSpillover, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    new CTSSVariationPreset
+                    {
+                        name = "Skip+Border + DynMult",
+                        keyword = "_CTSS_VAR_SKIPBORDER_DYNK",
+                        useCtss = true, useSer = true, useTransparency = true,
+                        traversal = TraversalMode.SkipBorder, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
+                        ssaaFactor = 1
+                    },
+                    // Row 5: InverseSDF x [LegacyBreak, FixedSpillover, DynamicMult]
                     new CTSSVariationPreset
                     {
                         name = "InvSDF + Break",

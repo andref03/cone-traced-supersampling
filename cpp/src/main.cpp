@@ -628,7 +628,7 @@ private:
                     std::cout << "Traversal Mode: " << traversalModeName(app->traversal_mode) << "\n";
                     break;
                 case GLFW_KEY_M:
-                    app->traversal_mode = (app->traversal_mode + 1) % 4;
+                    app->traversal_mode = (app->traversal_mode + 1) % 5;
                     app->fix_raymarch_jump = (app->traversal_mode >= TRAVERSAL_SKIP_MASK);
                     app->inverse_trans_march = (app->traversal_mode == TRAVERSAL_INVERSE_SDF);
                     std::cout << "Traversal Mode: " << traversalModeName(app->traversal_mode) << "\n";
@@ -1126,7 +1126,7 @@ private:
                     oldPanel = labeled;
                     hasOld = true;
                 }
-                if (v.id == "15_invsdf_dynk" || (!isTransp && v.id == "03_ctss_ser")) {
+                if (v.id == "18_invsdf_dynk" || (!isTransp && v.id == "03_ctss_ser")) {
                     newPanel = labeled;
                     hasNew = true;
                 }
@@ -1250,7 +1250,7 @@ private:
                   << "  [C]               Toggle CTSS (Cone-Traced Supersampling)\n"
                   << "  [E]               Toggle SER (Subpixel Edge Reconstruction)\n"
                   << "  [T]               Toggle K-Bitmasks Transparency\n"
-                  << "  [M]               Cycle Traversal mode (SingleSkip -> Jump0.18 -> SkipMask -> InverseSDF)\n"
+                  << "  [M]               Cycle Traversal mode (SingleSkip -> Jump0.18 -> SkipMask -> InverseSDF -> SkipBorder)\n"
                   << "  [P]               Cycle Bitmask mode (Break -> Spillover -> DynMult)\n"
                   << "  [O]               Cycle Shadow mode (Opaque -> Scalar -> Colored)\n"
                   << "  [X]               Cycle curated comparison preset\n"
@@ -1281,7 +1281,7 @@ static void printUsage(const char* prog) {
               << "  --ctss <0|1>           Enable/disable CTSS (default: 1)\n"
               << "  --ser <0|1>            Enable/disable SER (default: 1)\n"
               << "  --transparency <0|1>   Override K-Bitmasks transparency toggle\n"
-              << "  --traversal <0..3>     Traversal mode (0:SingleSkip, 1:Jump0.18, 2:SkipMask, 3:InverseSDF)\n"
+              << "  --traversal <0..4>     Traversal mode (0:SingleSkip, 1:Jump0.18, 2:SkipMask, 3:InverseSDF, 4:SkipBorder)\n"
               << "  --bitmask <0..2>       Bitmask mode (0:Break, 1:Spillover, 2:DynMult)\n"
               << "  --shadow <0..2>        Shadow mode (0:Opaque, 1:Scalar, 2:Colored)\n"
               << "  --isolated <0|1>       Compile isolated per-variant GLSL programs in benchmark/compare (default: 1)\n"
@@ -1348,7 +1348,7 @@ int main(int argc, char** argv) {
             app.use_transparency = (std::stoi(argv[++i]) != 0);
             app.cli_transp_set = true;
         } else if (arg == "--traversal" && i + 1 < argc) {
-            app.traversal_mode = std::clamp(std::stoi(argv[++i]), 0, 3);
+            app.traversal_mode = std::clamp(std::stoi(argv[++i]), 0, 4);
             app.fix_raymarch_jump = (app.traversal_mode >= TRAVERSAL_SKIP_MASK);
             app.inverse_trans_march = (app.traversal_mode == TRAVERSAL_INVERSE_SDF);
             app.cli_trav_set = true;

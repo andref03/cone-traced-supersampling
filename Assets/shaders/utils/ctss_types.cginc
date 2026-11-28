@@ -11,6 +11,7 @@
 #define TRAVERSAL_LEGACY_JUMP   1
 #define TRAVERSAL_SKIP_MASK     2
 #define TRAVERSAL_INVERSE_SDF   3
+#define TRAVERSAL_SKIP_BORDER   4
 
 // K-bitmask visibility accumulation strategies
 #define BITMASK_LEGACY_BREAK    0
