@@ -393,7 +393,8 @@
           <button class="mode-btn selected" data-mode="invsdf">Inverse-SDF (New)</button>
           <button class="mode-btn" data-mode="skipmask">SkipMask (Instant)</button>
           <button class="mode-btn" data-mode="jump">LegacyJump (0.18)</button>
-          <button class="mode-btn" data-mode="compare">Overlay Inverse-SDF vs Jump(0.18)</button>
+          <button class="mode-btn" data-mode="compare">Overlay InvSDF vs Jump</button>
+          <button class="mode-btn" data-mode="compare_skip">Overlay InvSDF vs SkipMask</button>
         </div>
       </div>
 
@@ -406,6 +407,7 @@
         <div style="display:flex; gap:6px; margin-left:6px; flex-wrap:wrap;">
           <button class="preset-btn selected" data-preset="row">3-Layer Row</button>
           <button class="preset-btn" data-preset="overlap">Overlapping Thin</button>
+          <button class="preset-btn" data-preset="touching">Touching Glass</button>
           <button class="preset-btn" data-preset="grazing">Grazing Edge</button>
         </div>
 
@@ -423,6 +425,7 @@
       <div class="legend">
         <div class="legend-item"><span class="swatch" style="background:rgba(56,189,248,0.65);border:1px dashed #38bdf8;"></span>Exterior SDF radius <code>h.x = querySDFMask()</code></div>
         <div class="legend-item"><span class="swatch" style="background:rgba(16,185,129,0.55);border:2px solid #10b981;"></span>Inverted Interior SDF <code>-hPass.x</code> (distance to exit wall)</div>
+        <div class="legend-item"><span class="swatch" style="background:rgba(167,139,250,0.8);border:1px dashed #a78bfa;"></span>Compare Overlay Trail (<code>SkipMask</code> / <code>Jump</code>)</div>
         <div class="legend-item"><span class="swatch" style="background:rgba(245,158,11,0.55);border:1px solid #f59e0b;"></span>Layer 1 (Amber) / Entry &amp; Exit &epsilon;-Zone</div>
         <div class="legend-item"><span class="swatch" style="background:rgba(239,68,68,0.8);"></span>Opaque Target</div>
       </div>
@@ -492,14 +495,14 @@
   <!-- Formula & Implementation Breakdown -->
   <div class="explain-grid">
     <div class="step-card">
-      <span class="step-num" style="background:rgba(245,158,11,0.16); color:var(--amber);">Why Old Methods Break</span>
-      <h3>Blind <code>0.18</code> Jumps vs Exact SDF Geometry</h3>
+      <span class="step-num" style="background:rgba(245,158,11,0.16); color:var(--amber);">SkipMask vs InvSDF vs Jump</span>
+      <h3>No Fixed Jump in <code>SkipMask</code>, vs <code>-hPass.x</code> in <code>InvSDF</code></h3>
       <p>
-        In <strong>LegacyJump</strong>, hitting a glass layer blindly pushes the ray forward by
-        <code>t += max(coneRad * 2.5, 0.18)</code>. If a sheet is thicker than <code>0.18</code>, the ray stays stuck inside; if two layers are closer than <code>0.18</code>, it leaps cleanly past the second glass sheet and misses it completely!
+        <strong>LegacyJump</strong> forces a blind leap (<code>max(coneRad * 2.5, 0.18)</code>).
+        <strong>SkipMask</strong> does <em>not</em> use any arbitrary jump constant: once cone occlusion crosses <code>OCCLUSION_STOP</code> (<code>h.x &lt; -0.98 * coneRad</code>), it sets <code>hitTransMask |= layerBit</code> at the same <code>t</code>. On the very next iteration, <code>querySDFMask(p, hitTransMask)</code> ignores that glass, so <code>baseStep = max(h.x, 0.5 * coneRad)</code> leaps straight to whatever object lies behind.
       </p>
       <p>
-        <strong>Inverse-SDF</strong> never guesses a step size: inside any SDF, the signed distance <code>d</code> is strictly negative (<code>d &lt; 0</code>), so <code>-d</code> is the exact mathematical distance to the nearest boundary (the exit face).
+        <strong>Inverse-SDF</strong> also uses bitmask skipping (<code>hitTransMask | passTransMask</code>), but additionally holds the layer in <code>passTransMask</code> and clamps each interior step to <code>-hPass.x</code> until converging cleanly at the exit border (<code>hPass.x &gt;= -eps</code>).
       </p>
     </div>
 
@@ -588,6 +591,15 @@ t += <span class="fn">min</span>(baseStep, invStep);</pre>
         { bit: 1, id: 101, name: "L1 Amber", color: "#f59e0b", fill: "rgba(245,158,11,0.22)", type: "box", cx: 2.10, cy: 0.0, bx: 0.14, by: 0.80, round: 0.02 },
         { bit: 2, id: 102, name: "L2 Cyan",  color: "#22d3ee", fill: "rgba(34,211,238,0.22)", type: "circle", cx: 2.60, cy: 0.0, r: 0.56 },
         { bit: 4, id: 103, name: "L3 Mag",   color: "#ec4899", fill: "rgba(236,72,153,0.22)", type: "box", cx: 3.35, cy: 0.0, bx: 0.09, by: 0.80, round: 0.02 }
+      ],
+      opaque: { id: 15, name: "Opaque Red", color: "#ef4444", fill: "rgba(239,68,68,0.34)", cx: 4.85, cy: 0.0, r: 0.52 }
+    },
+    touching: {
+      name: "Touching Glass",
+      layers: [
+        { bit: 1, id: 101, name: "L1 Amber", color: "#f59e0b", fill: "rgba(245,158,11,0.22)", type: "box", cx: 2.00, cy: 0.0, bx: 0.30, by: 0.78, round: 0.03 },
+        { bit: 2, id: 102, name: "L2 Cyan",  color: "#22d3ee", fill: "rgba(34,211,238,0.22)", type: "box", cx: 2.62, cy: 0.0, bx: 0.30, by: 0.78, round: 0.03 },
+        { bit: 4, id: 103, name: "L3 Mag",   color: "#ec4899", fill: "rgba(236,72,153,0.22)", type: "circle", cx: 3.45, cy: 0.0, r: 0.50 }
       ],
       opaque: { id: 15, name: "Opaque Red", color: "#ef4444", fill: "rgba(239,68,68,0.34)", cx: 4.85, cy: 0.0, r: 0.52 }
     },
@@ -750,8 +762,8 @@ t += <span class="fn">min</span>(baseStep, invStep);</pre>
           } else if (mode === "skipmask" && (hitTransMask & bit) === 0) {
             hitTransMask |= bit;
             phase = "entry";
-            phaseTitle = `SkipMask Toggle (${h.layer.name})`;
-            phaseDesc = `Instant skip: added bit directly to hitTransMask with no interior pass-through.`;
+            phaseTitle = `SkipMask Entry (${h.layer.name}) -> hitTransMask`;
+            phaseDesc = `coneOcc > 0.99 (h.x = ${h.d.toFixed(4)}): toggled hitTransMask bit at same t (0 fixed jump!). Next step queries SDF without ${h.layer.name} and leaps straight toward next surface.`;
             didJump = true;
           } else if (mode === "jump" && (hitTransMask & bit) === 0) {
             hitTransMask |= bit;
@@ -852,14 +864,25 @@ t += <span class="fn">min</span>(baseStep, invStep);</pre>
   let angleDeg = 0;
   let playing = true;
   let simMain = null;
-  let simJump = null;
+  let simOverlay = null;
+  let overlayColor = "#f87171";
   let curStep = 0;
   let lastTick = 0;
 
   function recompute(resetStep = true) {
-    const m = currentMode === "compare" ? "invsdf" : currentMode;
+    const isCompareJump = currentMode === "compare";
+    const isCompareSkip = currentMode === "compare_skip";
+    const m = (isCompareJump || isCompareSkip) ? "invsdf" : currentMode;
     simMain = simulateRay(m, currentPreset, angleDeg);
-    simJump = currentMode === "compare" ? simulateRay("jump", currentPreset, angleDeg) : null;
+    if (isCompareJump) {
+      simOverlay = simulateRay("jump", currentPreset, angleDeg);
+      overlayColor = "#f87171";
+    } else if (isCompareSkip) {
+      simOverlay = simulateRay("skipmask", currentPreset, angleDeg);
+      overlayColor = "#a78bfa";
+    } else {
+      simOverlay = null;
+    }
     if (resetStep) curStep = 0;
     else curStep = Math.min(curStep, simMain.steps.length - 1);
     render();
@@ -952,22 +975,23 @@ t += <span class="fn">min</span>(baseStep, invStep);</pre>
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(rx0, ry0); ctx.lineTo(rEndX, rEndY); ctx.stroke();
 
-    // If compare overlay mode, draw LegacyJump trail in ghost red/orange dashed dots
-    if (simJump) {
+    // If compare overlay mode, draw comparison trail (Jump or SkipMask) in dashed dots
+    if (simOverlay) {
       ctx.save();
-      ctx.strokeStyle = "rgba(248, 113, 113, 0.7)";
+      ctx.strokeStyle = overlayColor;
+      ctx.globalAlpha = 0.8;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      simJump.steps.forEach((js, idx) => {
+      simOverlay.steps.forEach((js, idx) => {
         const [jx, jy] = toPx(js.px, js.py);
-        if (idx === 0) ctx.moveTo(jx, jy); else ctx.lineTo(jx, jy);
+        if (idx === 0) ctx.moveTo(jx, jy + 11); else ctx.lineTo(jx, jy + 11);
       });
       ctx.stroke();
       ctx.setLineDash([]);
-      simJump.steps.forEach((js) => {
+      simOverlay.steps.forEach((js) => {
         const [jx, jy] = toPx(js.px, js.py);
-        ctx.fillStyle = js.phase === "entry" ? "#f87171" : "rgba(248, 113, 113, 0.55)";
-        ctx.beginPath(); ctx.arc(jx, jy + 10, js.phase === "entry" ? 4.5 : 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = js.phase === "entry" ? "#f59e0b" : overlayColor;
+        ctx.beginPath(); ctx.arc(jx, jy + 11, js.phase === "entry" ? 5 : 3.2, 0, Math.PI * 2); ctx.fill();
       });
       ctx.restore();
     }
