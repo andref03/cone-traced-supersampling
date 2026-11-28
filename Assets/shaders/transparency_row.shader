@@ -52,7 +52,7 @@ Shader "Unlit/transparency_row"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile _CTSS_VAR_INVSDF_DYNK _CTSS_VAR_SPHERE_TRACE _CTSS_VAR_CTSS_ONLY _CTSS_VAR_CTSS_SER
+            #pragma multi_compile _CTSS_VAR_SKIP_DYNK _CTSS_VAR_SPHERE_TRACE _CTSS_VAR_CTSS_ONLY _CTSS_VAR_CTSS_SER
 
             // vertex and fragment shaders
             #include "utils/vertex_fragment.cginc"

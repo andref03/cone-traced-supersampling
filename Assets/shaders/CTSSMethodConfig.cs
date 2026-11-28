@@ -45,7 +45,7 @@ namespace shaders
             "_CTSS_VAR_SPHERE_TRACE",
             "_CTSS_VAR_CTSS_ONLY",
             "_CTSS_VAR_CTSS_SER",
-            "_CTSS_VAR_INVSDF_DYNK"
+            "_CTSS_VAR_SKIP_DYNK"
         };
 
         public static void ClearVariantKeywords(Material mat)
@@ -118,10 +118,10 @@ namespace shaders
             {
                 list.Add(new CTSSVariationPreset
                 {
-                    name = "InvSDF + DynK + ColoredShad",
-                    keyword = "_CTSS_VAR_INVSDF_DYNK",
+                    name = "SkipMask + DynK + ColoredShad",
+                    keyword = "_CTSS_VAR_SKIP_DYNK",
                     useCtss = true, useSer = true, useTransparency = true,
-                    traversal = TraversalMode.InverseSdf, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
+                    traversal = TraversalMode.SkipMask, bitmask = BitmaskMode.DynamicMult, shadow = ShadowMode.TranslucentColored,
                     ssaaFactor = 1
                 });
             }
