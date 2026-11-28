@@ -43,12 +43,13 @@ uniform int   u_zero;                 // always 0 (prevents aggressive compiler 
 
 #ifdef CTSS_ENABLE_INSPECT
 struct InspectSampleGPU {
-    vec4  geom;    // id, t_in, t_s, t_out
-    vec4  metrics; // occlusion, weight, alpha, 0
-    vec4  nor;     // xyz normal
-    vec4  nor2d;   // xy 2D normal
-    vec4  color;   // rgb shaded color
-    uvec4 masks;   // visMask, claimedBits, claimedSlots, 0
+    vec4  geom;      // id, t_in, t_s, t_out
+    vec4  metrics;   // occlusion, weight, alpha, 0
+    vec4  nor;       // xyz normal
+    vec4  nor2d;     // xy 2D normal
+    vec4  color;     // rgb shaded color
+    uvec4 masks;     // visMask, claimedBits, claimedSlots, 0
+    uvec4 kMasks[8]; // exact claimed 32-bit mask per K slice (0..31)
 };
 
 layout(std430, binding = 0) buffer PixelInspectBuf {
@@ -1262,6 +1263,10 @@ vec3 sphereTraceBaseline(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) 
         insSamples[0].nor2d   = vec4(0.0);
         insSamples[0].color   = vec4(outCol, 0.0);
         insSamples[0].masks   = uvec4(0xFFFFFFFFu, 0xFFFFFFFFu, 1u, 0u);
+        insSamples[0].kMasks[0] = uvec4(0xFFFFFFFFu, 0u, 0u, 0u);
+        for (int kz = 1; kz < 8; kz++) {
+            insSamples[0].kMasks[kz] = uvec4(0u);
+        }
     }
 #endif
     return outCol;
@@ -1612,6 +1617,12 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 #ifdef CTSS_ENABLE_INSPECT
         int claimedBits = 0;
         int claimedSlots = 0;
+        bool isInspectPixel = (ivec2(gl_FragCoord.xy) == u_inspect_pixel) && (i < 16);
+        if (isInspectPixel) {
+            for (int kz = 0; kz < 8; kz++) {
+                insSamples[i].kMasks[kz] = uvec4(0u);
+            }
+        }
 #endif
 
         if (useTransp) {
@@ -1633,7 +1644,14 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                         visibilityMask |= bitsAtM;
 #endif
                         for (int j = 0; j < L_m; j++) {
-                            k_masks[m + j] |= bitsAtM;
+                            int slot = m + j;
+#ifdef CTSS_ENABLE_INSPECT
+                            if (isInspectPixel && slot < 32) {
+                                uint newlyAdded = uint(bitsAtM) & (~uint(k_masks[slot]));
+                                insSamples[i].kMasks[slot >> 2][slot & 3] |= newlyAdded;
+                            }
+#endif
+                            k_masks[slot] |= bitsAtM;
                         }
                         totalAddedBits += L_m * bitCount(uint(bitsAtM));
                     }
@@ -1645,12 +1663,15 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                     for (int k = 0; k < dynamicK; k++) {
                         int available = remaining & (~k_masks[k]);
                         if (available != 0) {
-                            k_masks[k] |= available;
 #ifdef CTSS_ENABLE_INSPECT
+                            if (isInspectPixel && k < 32) {
+                                insSamples[i].kMasks[k >> 2][k & 3] |= uint(available);
+                            }
                             claimedBits |= available;
                             claimedSlots++;
                             visibilityMask |= available;
 #endif
+                            k_masks[k] |= available;
                             totalAddedBits += bitCount(uint(available));
                             remaining &= ~available;
                             if (remaining == 0) break;
@@ -1664,12 +1685,15 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
                     for (int k = 0; k < dynamicK; k++) {
                         int available = visibilityMaskCrt & (~k_masks[k]);
                         if (available != 0) {
-                            k_masks[k] |= available;
 #ifdef CTSS_ENABLE_INSPECT
+                            if (isInspectPixel && k < 32) {
+                                insSamples[i].kMasks[k >> 2][k & 3] |= uint(available);
+                            }
                             claimedBits |= available;
                             claimedSlots++;
                             visibilityMask |= available;
 #endif
+                            k_masks[k] |= available;
                             totalAddedBits += bitCount(uint(available));
                             break;
                         }
@@ -1683,6 +1707,9 @@ vec3 renderCTSS(vec3 ro, vec3 rd, float tan_theta, vec3 rdx, vec3 rdy) {
 #ifdef CTSS_ENABLE_INSPECT
             claimedBits = added;
             claimedSlots = (added != 0) ? 1 : 0;
+            if (isInspectPixel) {
+                insSamples[i].kMasks[0][0] |= uint(added);
+            }
 #endif
             weight = max(MIN_SAMPLE_WEIGHT, float(bitCount(uint(added))) / 32.0);
         }
