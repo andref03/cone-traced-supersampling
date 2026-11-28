@@ -37,9 +37,17 @@
     X(PFNGLUSEPROGRAMPROC, glUseProgram) \
     X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) \
     X(PFNGLUNIFORM1IPROC, glUniform1i) \
+    X(PFNGLUNIFORM2IPROC, glUniform2i) \
     X(PFNGLUNIFORM1FPROC, glUniform1f) \
     X(PFNGLUNIFORM2FPROC, glUniform2f) \
-    X(PFNGLUNIFORM4FPROC, glUniform4f)
+    X(PFNGLUNIFORM4FPROC, glUniform4f) \
+    X(PFNGLGENBUFFERSPROC, glGenBuffers) \
+    X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) \
+    X(PFNGLBINDBUFFERPROC, glBindBuffer) \
+    X(PFNGLBUFFERDATAPROC, glBufferData) \
+    X(PFNGLBINDBUFFERBASEPROC, glBindBufferBase) \
+    X(PFNGLGETBUFFERSUBDATAPROC, glGetBufferSubData) \
+    X(PFNGLMEMORYBARRIERPROC, glMemoryBarrier)
 
 #define DEFINE_GL_FUNC(type, name) inline type name = nullptr;
 GL_FUNC_LIST(DEFINE_GL_FUNC)
