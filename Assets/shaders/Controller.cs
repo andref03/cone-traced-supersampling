@@ -7,6 +7,7 @@ namespace shaders
     public class Controller : MonoBehaviour
     {
         private Material mat;
+        private Material inspectMat;
         private Vector4 mousePos = new Vector4(1f, 0f, 0f, 0f);
 
         [Header("Camera Controls")]
@@ -97,6 +98,7 @@ namespace shaders
 
         void OnDestroy()
         {
+            if (inspectMat != null) Destroy(inspectMat);
             if (inspectRT != null) { inspectRT.Release(); Destroy(inspectRT); }
             if (inspectReadTex != null) Destroy(inspectReadTex);
             if (solidTex != null) Destroy(solidTex);
@@ -287,26 +289,72 @@ namespace shaders
             }
         }
 
+        private void CopyMatFloat(Material dst, Material src, string prop)
+        {
+            if (src.HasProperty(prop)) dst.SetFloat(prop, src.GetFloat(prop));
+        }
+
+        private void CopyMatInt(Material dst, Material src, string prop)
+        {
+            if (src.HasProperty(prop)) dst.SetInt(prop, src.GetInt(prop));
+        }
+
+        private void SyncInspectMaterial(Material dst, Material src)
+        {
+            if (src.HasProperty("_MousePos")) dst.SetVector("_MousePos", src.GetVector("_MousePos"));
+            CopyMatInt(dst, src, "_AA_FACTOR");
+            CopyMatInt(dst, src, "_MAX_RAYMARCH_STEPS");
+            CopyMatFloat(dst, src, "_CAMERA_STATIC");
+            CopyMatFloat(dst, src, "_CAMERA_SPEED");
+            CopyMatFloat(dst, src, "_CAMERA_SPIN");
+            CopyMatFloat(dst, src, "_USE_CTSS");
+            CopyMatFloat(dst, src, "_USE_SUBPIXEL_EDGE_RESOLVE");
+            CopyMatFloat(dst, src, "_SUBPIXEL_EDGE_RESOLVE_TWO_PLANE_INTERSECTION");
+            CopyMatFloat(dst, src, "_SUBPIXEL_EDGE_RESOLVE_CONE_MULT");
+            CopyMatFloat(dst, src, "_SUBPIXEL_EDGE_RESOLVE_CONE_MULT_COS");
+            CopyMatFloat(dst, src, "_SUBPIXEL_EDGE_RESOLVE_COSSIM_THRESHOLD_MAX");
+            CopyMatFloat(dst, src, "_SUBPIXEL_EDGE_RESOLVE_COSSIM_THRESHOLD_MIN");
+            CopyMatFloat(dst, src, "_SUBPIXEL_EDGE_RESOLVE_CURVATURE_THRESHOLD");
+            CopyMatFloat(dst, src, "_USE_TRANSPARENCY");
+            CopyMatInt(dst, src, "_TRANSPARENCY_K");
+            CopyMatFloat(dst, src, "_TRANSPARENT_ALPHA_1");
+            CopyMatFloat(dst, src, "_TRANSPARENT_ALPHA_2");
+            CopyMatFloat(dst, src, "_TRANSPARENT_ALPHA_3");
+            CopyMatFloat(dst, src, "_SHOW_TRANS_1");
+            CopyMatFloat(dst, src, "_SHOW_TRANS_2");
+            CopyMatFloat(dst, src, "_SHOW_TRANS_3");
+        }
+
         private void InspectPixelAt(int px, int py)
         {
-            if (mat == null || mat.passCount < 2)
+            if (mat == null) return;
+
+            string inspectShaderName = "Hidden/CTSSInspect/" + CurrentSceneShortName();
+            Shader inspectShader = Shader.Find(inspectShaderName);
+            if (inspectShader == null)
             {
-                inspectError = "Shader atual não possui Pass 1 (CTSSInspect).";
+                inspectError = $"Shader de inspeção não encontrado: {inspectShaderName}";
                 hasInspectData = false;
                 return;
             }
+
+            if (inspectMat == null)
+                inspectMat = new Material(inspectShader);
+            else if (inspectMat.shader != inspectShader)
+                inspectMat.shader = inspectShader;
 
             px = Mathf.Clamp(px, 0, Mathf.Max(0, Screen.width - 1));
             py = Mathf.Clamp(py, 0, Mathf.Max(0, Screen.height - 1));
             inspectedPixel = new Vector2Int(px, py);
 
             EnsureInspectBuffers();
+            SyncInspectMaterial(inspectMat, mat);
 
-            mat.SetVector("_INSPECT_PIXEL", new Vector4(px + 0.5f, py + 0.5f, 0f, 0f));
-            mat.SetVector("_INSPECT_SCREEN", new Vector4(Screen.width, Screen.height, 0f, 0f));
+            inspectMat.SetVector("_INSPECT_PIXEL", new Vector4(px + 0.5f, py + 0.5f, 0f, 0f));
+            inspectMat.SetVector("_INSPECT_SCREEN", new Vector4(Screen.width, Screen.height, 0f, 0f));
 
             RenderTexture prev = RenderTexture.active;
-            Graphics.Blit(Texture2D.whiteTexture, inspectRT, mat, 1);
+            Graphics.Blit(Texture2D.whiteTexture, inspectRT, inspectMat, 0);
             RenderTexture.active = inspectRT;
             inspectReadTex.ReadPixels(new Rect(0, 0, 32, 4), 0, 0, false);
             inspectReadTex.Apply(false, false);
