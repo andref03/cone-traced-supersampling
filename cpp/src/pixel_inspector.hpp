@@ -119,30 +119,6 @@ inline void printPixelInspectReport(int px, int py, const PixelInspectData& d, c
               << " | FinalRGB: (" << std::setprecision(3)
               << d.finalCol[0] << ", " << d.finalCol[1] << ", " << d.finalCol[2] << ")\n";
 
-    std::cout << "\nCone 6x6 Front-Most Coverage Map (bits 31..0):\n";
-    int bitIdx = 31;
-    for (int r = 0; r < 6; r++) {
-        std::cout << "  ";
-        for (int c = 0; c < 6; c++) {
-            bool corner = (r == 0 || r == 5) && (c == 0 || c == 5);
-            if (corner) {
-                std::cout << "  ";
-                continue;
-            }
-            uint32_t bit = 1u << bitIdx;
-            char ch = '.';
-            for (int s = 0; s < n; s++) {
-                if (d.samples[s].claimedBits & bit) {
-                    ch = sampleLabelChar(s);
-                    break;
-                }
-            }
-            std::cout << ch << ' ';
-            bitIdx--;
-        }
-        std::cout << "\n";
-    }
-
     std::cout << "\nK-Bitmask Depth Stack (" << K << " slices x 32 cone bits, bits 31..00):\n";
     std::cout << "      33222222222211111111110000000000\n";
     std::cout << "      10987654321098765432109876543210  occ\n";
@@ -212,19 +188,18 @@ inline ImageRGB renderInspectHudCard(int px, int py, const PixelInspectData& d, 
     int n = std::max(0, std::min(16, static_cast<int>(d.numSamples)));
     int K = std::max(1, std::min(32, static_cast<int>(d.activeK)));
 
-    const int sliceCellW = 11;
+    const int sliceCellW = 14;
     const int sliceGapX = 1;
     const int sliceStepX = sliceCellW + sliceGapX;
-    const int sliceCellH = (K <= 10) ? 9 : ((K <= 20) ? 6 : 5);
+    const int sliceCellH = (K <= 10) ? 10 : ((K <= 20) ? 7 : 5);
     const int sliceGapY = 1;
     const int sliceStepY = sliceCellH + sliceGapY;
 
-    const int frontGridH = 118;
     const int stackH = 18 + K * sliceStepY + 8;
-    const int topAreaH = std::max(frontGridH, stackH);
+    const int topAreaH = stackH;
 
     const int rowH = 22;
-    const int W = 548;
+    const int W = 540;
     const int H = std::min(680, 44 + topAreaH + 10 + std::max(1, n) * rowH + 10);
 
     ImageRGB img;
@@ -250,55 +225,24 @@ inline ImageRGB renderInspectHudCard(int px, int py, const PixelInspectData& d, 
     uint8_t fb = static_cast<uint8_t>(std::clamp(d.finalCol[2], 0.0f, 1.0f) * 255.0f);
     img.fillRect(W - 34, 8, 24, 24, fr, fg, fb);
 
-    // Left: Front-most 6x6 cone coverage map
-    const int gx0 = 12;
-    const int gy0 = 40;
-    const int cell = 14;
-    const int gap = 2;
-    int bitIdx = 31;
-    for (int r = 0; r < 6; r++) {
-        for (int c = 0; c < 6; c++) {
-            bool corner = (r == 0 || r == 5) && (c == 0 || c == 5);
-            if (corner) continue;
-            uint32_t bit = 1u << bitIdx;
-            int cx = gx0 + c * (cell + gap);
-            int cy = gy0 + r * (cell + gap);
-
-            uint8_t cr = 40, cg = 44, cb = 54;
-            char lbl = 0;
-            for (int s = 0; s < n; s++) {
-                if (d.samples[s].claimedBits & bit) {
-                    getSamplePaletteRGB(s, cr, cg, cb);
-                    lbl = sampleLabelChar(s);
-                    break;
-                }
-            }
-            img.fillRect(cx, cy, cell, cell, cr, cg, cb);
-            if (lbl != 0) {
-                char txt[2] = {lbl, '\0'};
-                drawText5x7(img, cx + 4, cy + 4, txt, 1, 10, 12, 16);
-            }
-            bitIdx--;
-        }
-    }
-    std::ostringstream uLine;
-    uLine << "0X" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << d.unionMask
-          << std::dec << " " << popcount32(d.unionMask) << "/32";
-    drawText5x7(img, 12, gy0 + 98, uLine.str(), 1, 180, 195, 215);
-
-    // Right: K-bitmask Depth Stack Matrix (K slices vertically x 32 cone bits horizontally)
-    const int sx0 = 148;
+    // K-bitmask Depth Stack Matrix (K slices vertically x 32 cone bits horizontally)
+    const int sx0 = 40;
     const int sy0 = 54;
     std::ostringstream kHdr;
     kHdr << "DEPTH STACK (" << K << " K-SLICES X 32 CONE BITS)";
-    drawText5x7(img, sx0, 40, kHdr.str(), 1, 150, 210, 255);
+    drawText5x7(img, 12, 40, kHdr.str(), 1, 150, 210, 255);
+
+    std::ostringstream uLine;
+    uLine << "UNION: 0X" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << d.unionMask
+          << std::dec << " " << popcount32(d.unionMask) << "/32";
+    drawText5x7(img, W - 180, 40, uLine.str(), 1, 180, 195, 215);
 
     for (int k = 0; k < K; k++) {
         int ry = sy0 + k * sliceStepY;
         if ((k % 5) == 0 || k == K - 1) {
             std::ostringstream kLbl;
             kLbl << "K" << k;
-            drawText5x7(img, 122, ry, kLbl.str(), 1, 145, 160, 180);
+            drawText5x7(img, 12, ry, kLbl.str(), 1, 145, 160, 180);
         }
         for (int b = 0; b < 32; b++) {
             uint32_t bit = 1u << (31 - b);
@@ -315,7 +259,7 @@ inline ImageRGB renderInspectHudCard(int px, int py, const PixelInspectData& d, 
     }
 
     // Bottom: Per-sample rows with individual 6x6 cone mask miniature
-    int y = gy0 + topAreaH + 8;
+    int y = 40 + topAreaH + 8;
     img.fillRect(10, y - 5, W - 20, 1, 48, 58, 74);
 
     for (int i = 0; i < n && (y + rowH) <= H - 4; i++) {
