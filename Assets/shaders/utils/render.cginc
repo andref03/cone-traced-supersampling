@@ -10,6 +10,16 @@
 #include "ser.cginc"
 #include "visibility_masks.cginc"
 
+#ifdef CTSS_INSPECT_PASS
+#define CTSS_SCREEN_XY _INSPECT_SCREEN.xy
+#define CTSS_SCREEN_Y  _INSPECT_SCREEN.y
+#else
+#define CTSS_SCREEN_XY _ScreenParams.xy
+#define CTSS_SCREEN_Y  _ScreenParams.y
+#endif
+
+#include "pixel_inspect.cginc"
+
 float3x3 setCamera(float3 ro, float3 ta, float cr)
 {
     float3 cw = normalize(ta - ro);
@@ -62,21 +72,23 @@ float3 renderCTSSPipeline(const float3 ro, const float3 rd, const float tan_thet
     int k_masks[MAX_K_MASKS];
 
     int activeK = clamp(_TRANSPARENCY_K, 2, MAX_K_MASKS);
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_BITMASK == BITMASK_DYNAMIC_MULT))
-    if (ctssTransparencyIsEnabled() && (ctssGetBitmaskMode() == BITMASK_DYNAMIC_MULT) && numSamples > 0)
+#if CTSS_SCENE_TRANSPARENT
+    #if CTSS_FIXED_BITMASK == BITMASK_DYNAMIC_MULT
+    if (ctssTransparencyIsEnabled() && numSamples > 0)
     {
         activeK = computeDynamicK(samples, numSamples);
     }
-#endif
-    for (int kz = 0; kz < activeK; kz++)
+    #endif
+    for (int kz = min(_ZERO, 0); kz < activeK; kz++)
     {
         k_masks[kz] = 0;
     }
+#endif
 
     float3 colorTotal = float3(0., 0., 0.);
     float weightTotal = 0.;
 
-    for (int i = 0; i < numSamples; i++)
+    for (int i = min(_ZERO, 0); i < numSamples; i++)
     {
         sample_ctss sample = samples[i];
         float3 nor = calcNormal(sample.position);
@@ -131,18 +143,18 @@ float3 pixelColor(float2 pixel, float3 ro, float3 ta, float tan_theta, float foc
     float3 color = float3(0., 0., 0.);
     float3x3 ca = setCamera(ro, ta, 0.);
 
-    float2 px = (2. * (pixel + float2(1., 0.)) - _ScreenParams.xy) / _ScreenParams.y;
-    float2 py = (2. * (pixel + float2(0., 1.)) - _ScreenParams.xy) / _ScreenParams.y;
+    float2 px = (2. * (pixel + float2(1., 0.)) - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
+    float2 py = (2. * (pixel + float2(0., 1.)) - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
     float3 rdx = mul(normalize(float3(px, focal_length)), ca);
     float3 rdy = mul(normalize(float3(py, focal_length)), ca);
 
     int aa_factor = (int)(clamp(_AA_FACTOR, 1.0, MAX_AA_FACTOR));
 
-    for (int m = 0; m < aa_factor; m++)
-    for (int n = 0; n < aa_factor; n++)
+    for (int m = min(_ZERO, 0); m < aa_factor; m++)
+    for (int n = min(_ZERO, 0); n < aa_factor; n++)
     {
         float2 o = float2(float(m), float(n)) / float(aa_factor) - (0.5 - 1. / float(2 * aa_factor));
-        float2 p = (2. * (pixel + o) - _ScreenParams.xy) / _ScreenParams.y;
+        float2 p = (2. * (pixel + o) - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
         float3 fw = normalize(float3(p, focal_length));
         float3 rd = mul(fw, ca);
         color += render(ro, rd, tan_theta, rdx, rdy);
@@ -155,5 +167,20 @@ float3 pixelColor(float2 pixel, float3 ro, float3 ta, float tan_theta, float foc
 
     return color;
 }
+
+#ifdef CTSS_INSPECT_PASS
+float4 inspectPixelOutput(float2 slotUV, float2 pixel, float3 ro, float3 ta, float tan_theta, float focal_length)
+{
+    float3x3 ca = setCamera(ro, ta, 0.);
+    float2 px = (2. * (pixel + float2(1., 0.)) - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
+    float2 py = (2. * (pixel + float2(0., 1.)) - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
+    float3 rdx = mul(normalize(float3(px, focal_length)), ca);
+    float3 rdy = mul(normalize(float3(py, focal_length)), ca);
+
+    float2 p = (2. * pixel - CTSS_SCREEN_XY) / CTSS_SCREEN_Y;
+    float3 rd = mul(normalize(float3(p, focal_length)), ca);
+    return inspectCTSSPixelSlot(slotUV, ro, rd, tan_theta, rdx, rdy);
+}
+#endif
 
 #endif

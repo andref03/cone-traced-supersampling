@@ -42,8 +42,6 @@
             #pragma vertex vert
             #pragma fragment frag
 
-            #pragma multi_compile _CTSS_VAR_CTSS_SER _CTSS_VAR_CTSS_ONLY _CTSS_VAR_SPHERE_TRACE
-
             //------------------------------------------------------------------
 
             // Note:

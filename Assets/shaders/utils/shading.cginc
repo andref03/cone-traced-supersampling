@@ -56,7 +56,7 @@ float3 calcSoftshadowOpaque(in float3 ro, in float3 rd, in float mint, in float 
 {
     float res = 1.;
     float t = mint;
-    for (int i = 0; i < MAX_SHADOW_STEPS; i++)
+    for (int i = min(_ZERO, 0); i < MAX_SHADOW_STEPS; i++)
     {
         float3 p = ro + rd * t;
         float h = sdf(p).x;
@@ -76,7 +76,7 @@ float3 calcSoftshadowOpaque(in float3 ro, in float3 rd, in float mint, in float 
     return float3(r, r, r);
 }
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_SHADOW != SHADOW_OPAQUE))
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_SHADOW != SHADOW_OPAQUE)
 float3 calcSoftshadowTranslucent(in float3 ro, in float3 rd, in float mint, in float tmax, in float selfId, int shadowMode)
 {
     float opaqueRes = 1.;
@@ -86,7 +86,7 @@ float3 calcSoftshadowTranslucent(in float3 ro, in float3 rd, in float mint, in f
     uint skipMask = isTransparentSample(selfId) ? transLayerBit(selfId) : 0u;
 
     float t = mint;
-    for (int i = 0; i < MAX_SHADOW_STEPS; i++)
+    for (int i = min(_ZERO, 0); i < MAX_SHADOW_STEPS; i++)
     {
         float3 p = ro + rd * t;
         float2 h = querySDFMask(p, skipMask);
@@ -154,17 +154,12 @@ float3 calcSoftshadowTranslucent(in float3 ro, in float3 rd, in float mint, in f
 // http://iquilezles.org/www/articles/rmshadows/rmshadows.htm
 float3 calcSoftshadow(in float3 ro, in float3 rd, in float mint, in float tmax, in float selfId)
 {
-#if CTSS_ISOLATED_VARIANT
-    #if !CTSS_CFG_USE_TRANSP || (CTSS_CFG_SHADOW == SHADOW_OPAQUE)
-        return calcSoftshadowOpaque(ro, rd, mint, tmax);
-    #else
-        return calcSoftshadowTranslucent(ro, rd, mint, tmax, selfId, CTSS_CFG_SHADOW);
-    #endif
+#if !CTSS_SCENE_TRANSPARENT || (CTSS_FIXED_SHADOW == SHADOW_OPAQUE)
+    return calcSoftshadowOpaque(ro, rd, mint, tmax);
 #else
-    int shadowMode = ctssGetShadowMode();
-    if (!ctssTransparencyIsEnabled() || shadowMode == SHADOW_OPAQUE)
+    if (!ctssTransparencyIsEnabled())
         return calcSoftshadowOpaque(ro, rd, mint, tmax);
-    return calcSoftshadowTranslucent(ro, rd, mint, tmax, selfId, shadowMode);
+    return calcSoftshadowTranslucent(ro, rd, mint, tmax, selfId, CTSS_FIXED_SHADOW);
 #endif
 }
 
@@ -173,17 +168,13 @@ float calcAO(in float3 pos, in float3 nor)
 {
     float occ = 0.;
     float sca = 1.;
-#if CTSS_ISOLATED_VARIANT
-    #if !CTSS_CFG_USE_TRANSP || (CTSS_CFG_SHADOW == SHADOW_OPAQUE)
-        bool alphaWeightedAO = false;
-    #else
-        bool alphaWeightedAO = true;
-    #endif
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_SHADOW != SHADOW_OPAQUE)
+    bool alphaWeightedAO = ctssTransparencyIsEnabled();
 #else
-    bool alphaWeightedAO = ctssTransparencyIsEnabled() && (ctssGetShadowMode() != SHADOW_OPAQUE);
+    bool alphaWeightedAO = false;
 #endif
 
-    for (int i = 0; i < 5; i++)
+    for (int i = min(_ZERO, 0); i < 5; i++)
     {
         float h = 0.01 + 0.12 * float(i) / 4.;
         float2 res = sdf(pos + h * nor);

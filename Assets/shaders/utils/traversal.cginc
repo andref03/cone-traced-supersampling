@@ -10,7 +10,7 @@ float3 sphereTrace(const float3 ro, const float3 rd, const float tan_theta, cons
 {
     float tmax = TMAX;
     float t = tmin;
-    for (int i = 0; i < max_steps && t < tmax; i++)
+    for (int i = min(_ZERO, 0); i < max_steps && t < tmax; i++)
     {
         float3 p = ro + rd * t;
         float2 h = sdf(p);
@@ -40,7 +40,6 @@ float floatPrecMargin(float t)
     return max(1e-5, t * 1e-5);
 }
 
-#if !CTSS_ISOLATED_VARIANT || CTSS_CFG_USE_CTSS
 void traceCTSSSamples(
     const float3 ro,
     const float3 rd,
@@ -51,7 +50,7 @@ void traceCTSSSamples(
     out int numSteps,
     out float finalT)
 {
-    for (int initIdx = 0; initIdx <= CTSS_NUM_SAMPLES; initIdx++)
+    for (int initIdx = min(_ZERO, 0); initIdx <= CTSS_NUM_SAMPLES; initIdx++)
     {
         samples[initIdx].position = float3(0., 0., 0.);
         samples[initIdx].t_in = 0.;
@@ -74,24 +73,23 @@ void traceCTSSSamples(
     float tP = t;
     float t_max = TMAX;
 
+#if CTSS_SCENE_TRANSPARENT
     uint hitTransMask = 0u;
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
+    #if CTSS_FIXED_TRAVERSAL == TRAVERSAL_INVERSE_SDF
     uint passTransMask = 0u;
+    #endif
 #endif
 
     for (; numSteps < _MAX_RAYMARCH_STEPS && t < t_max && numSamples < CTSS_NUM_SAMPLES; numSteps++)
     {
         float3 p = ro + rd * t;
         float2 h;
-#if CTSS_ISOLATED_VARIANT && !CTSS_CFG_USE_TRANSP
+#if !CTSS_SCENE_TRANSPARENT
         h = sdf(p);
-#elif CTSS_ISOLATED_VARIANT && (CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
-        h = querySDFMask(p, hitTransMask | passTransMask);
-#elif CTSS_ISOLATED_VARIANT && (CTSS_CFG_TRAVERSAL == TRAVERSAL_SKIP_MASK || CTSS_CFG_TRAVERSAL == TRAVERSAL_SKIP_BORDER)
-        h = querySDFMask(p, hitTransMask);
+#elif CTSS_FIXED_TRAVERSAL == TRAVERSAL_INVERSE_SDF
+        h = ctssTransparencyIsEnabled() ? querySDFMask(p, hitTransMask | passTransMask) : sdf(p);
 #else
-        if (!ctssTransparencyIsEnabled()) h = sdf(p);
-        else h = querySDFMask(p, hitTransMask);
+        h = ctssTransparencyIsEnabled() ? querySDFMask(p, hitTransMask) : sdf(p);
 #endif
 
         float coneRad = t * tan_theta;
@@ -102,7 +100,7 @@ void traceCTSSSamples(
         bool hardHit = OCCLUSION_HARD < coneOcclusion;
         bool fullHit = OCCLUSION_STOP < coneOcclusion;
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF || CTSS_CFG_TRAVERSAL == TRAVERSAL_SKIP_BORDER))
+#if CTSS_SCENE_TRANSPARENT && ((CTSS_FIXED_TRAVERSAL == TRAVERSAL_INVERSE_SDF) || (CTSS_FIXED_TRAVERSAL == TRAVERSAL_SKIP_BORDER))
         if (isTransparentSample(h.y) && h.x <= eps)
         {
             hasHit = true;
@@ -115,7 +113,7 @@ void traceCTSSSamples(
         bool hitExit = !hasHit && hasHitP;
         bool hardHitEntry = hardHit && !hardHitP;
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && CTSS_CFG_TRAVERSAL >= TRAVERSAL_SKIP_MASK)
+#if CTSS_SCENE_TRANSPARENT
         if (hasHit && !hitEntry && isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y))
         {
             samples[numSamples].t_out = CONE_BACKTRACE_T(t, tan_theta);
@@ -180,11 +178,11 @@ void traceCTSSSamples(
         if (fullHit)
         {
             bool handledTransparent = false;
-#if !CTSS_ISOLATED_VARIANT || CTSS_CFG_USE_TRANSP
+#if CTSS_SCENE_TRANSPARENT
             if (isTransparentSample(h.y))
             {
                 uint layerBit = transLayerBit(h.y);
-    #if CTSS_ISOLATED_VARIANT && (CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
+    #if CTSS_FIXED_TRAVERSAL == TRAVERSAL_INVERSE_SDF
                 if (((hitTransMask | passTransMask) & layerBit) == 0u)
                 {
                     if (queryPassingMask(p, layerBit).x < 1e9)
@@ -248,14 +246,14 @@ void traceCTSSSamples(
             float baseStep = max(step, CONE_RAD_STEP_MULT * coneRad);
 #endif
 
-#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
+#if CTSS_SCENE_TRANSPARENT && (CTSS_FIXED_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
             if (passTransMask != 0u)
             {
                 float2 hPass = queryPassingMask(p, passTransMask);
                 bool exitedAll = false;
                 if (hPass.x >= -eps)
                 {
-                    for (int idx = 1; idx <= 11; idx++)
+                    for (int idx = min(_ZERO, 0) + 1; idx <= 11; idx++)
                     {
                         uint b = (1u << (uint)idx);
                         if ((passTransMask & b) != 0u && queryPassingMask(p, b).x >= -eps)
@@ -291,6 +289,5 @@ void traceCTSSSamples(
 
     finalT = t;
 }
-#endif
 
 #endif

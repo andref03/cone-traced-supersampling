@@ -41,10 +41,7 @@ Shader "Unlit/transparency_row"
     }
     SubShader
     {
-        Tags
-        {
-            "RenderType"="Opaque"
-        }
+        Tags { "RenderType"="Opaque" }
         LOD 100
 
         Pass
@@ -52,50 +49,21 @@ Shader "Unlit/transparency_row"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile _CTSS_VAR_INVSDF_DYNK _CTSS_VAR_SPHERE_TRACE _CTSS_VAR_CTSS_ONLY _CTSS_VAR_CTSS_SER
-
-            // vertex and fragment shaders
-            #include "utils/vertex_fragment.cginc"
-
-            #include "utils/scenes.cginc"
             #define SCENE SCENE_TRANSPARENCY_ROW
+            #include "utils/scene_entry.cginc"
+            ENDCG
+        }
 
-            #include "utils/shading_defs.cginc"
-            #undef FOG_FALLOFF
-            #define FOG_FALLOFF 0.0001
-            #undef FOG_START_DISTANCE
-            #define FOG_START_DISTANCE 1.
-
-            #include "utils/render.cginc"
-
-            // define a focal length for this scene
-            #define FOCAL_LENGTH 3.5
-
-            //------------------------------------------------------------------
-
-            float4 _MousePos;
-
-            float4 mainImage(in float2 pixel)
-            {
-                float time = 32.0 + _Time.y * 0.25;
-                float t = (0.5 + 0.5 * sin(2. * 6.28 * _CAMERA_SPEED * time)) * clamp(_CAMERA_SPIN, 0., 1.);
-                if (_CAMERA_STATIC)
-                    t *= 0.0;
-
-                // Visualização em linha/fileira com leve perspectiva angular
-                float2 mo = _MousePos.xy + float2(0.38, 0.22);
-
-                float3 ta = float3(0.0, 0.42, 0.60);
-                float3 ro = ta + 4.6 * float3(sin(6.28 * (mo.x + t)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t)));
-
-                float tan_theta = 2. * PIXEL_SIZE_MULT / _ScreenParams.y / FOCAL_LENGTH;
-
-                // render with CTSS + SER + 3-Layer Transparency
-                float3 col = pixelColor(pixel, ro, ta, tan_theta, FOCAL_LENGTH);
-
-                return float4(col, 1.0);
-            }
-
+        Pass
+        {
+            Name "CTSSInspect"
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 4.5
+            #define CTSS_INSPECT_PASS 1
+            #define SCENE SCENE_TRANSPARENCY_ROW
+            #include "utils/scene_entry.cginc"
             ENDCG
         }
     }
