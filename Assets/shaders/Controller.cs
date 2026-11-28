@@ -22,21 +22,11 @@ namespace shaders
         private bool showTrans2 = true;
         private bool showTrans3 = true;
 
-        // Modular mode & preset state
         private CTSSVariationPreset[] presets;
         private int activePresetIdx = 0;
-        private int comparePairAIdx = 4; // Old: LegacyJump + Break + Opaque
-        private int comparePairBIdx = 11; // New: InvSDF + DynK + Colored
-        private bool useCustomMode = false;
-
-        private bool customCtss = true;
-        private bool customSer = true;
-        private bool customTransp = true;
-        private TraversalMode customTrav = TraversalMode.InverseSdf;
-        private BitmaskMode customMask = BitmaskMode.DynamicMult;
-        private ShadowMode customShadow = ShadowMode.TranslucentColored;
+        private int comparePairAIdx = 2; // CTSS + SER (Opaque)
+        private int comparePairBIdx = 3; // Fixed Transparency Method
         private int customK = 4;
-        private int customAA = 1;
 
         void Awake()
         {
@@ -77,16 +67,13 @@ namespace shaders
         {
             bool isTransp = IsCurrentSceneTransparent();
             presets = CTSSVariationPreset.BuildCatalog(isTransp);
-            customTransp = isTransp;
-            customK = (mat != null && mat.HasProperty("_TRANSPARENCY_K")) ? mat.GetInt("_TRANSPARENCY_K") : (isTransp ? 4 : 4);
-            customAA = (mat != null && mat.HasProperty("_AA_FACTOR")) ? mat.GetInt("_AA_FACTOR") : 1;
+            customK = (mat != null && mat.HasProperty("_TRANSPARENCY_K")) ? mat.GetInt("_TRANSPARENCY_K") : 4;
 
-            // Default to the full newest method preset
-            activePresetIdx = presets.Length - 3; // New: InvSDF + DynK + Colored (or CTSS+SER on opaque)
+            activePresetIdx = Mathf.Max(0, presets.Length - 3);
             if (isTransp)
             {
-                comparePairAIdx = Mathf.Min(6, presets.Length - 1); // Jump(0.18) + Break
-                comparePairBIdx = Mathf.Max(0, presets.Length - 3); // InvSDF + DynMult
+                comparePairAIdx = 2; // CTSS + SER (Opaque)
+                comparePairBIdx = 3; // Fixed Transparency Method
             }
             else
             {
@@ -100,27 +87,8 @@ namespace shaders
         private void ApplyActiveStateToMaterial()
         {
             if (mat == null || presets == null || presets.Length == 0) return;
-            if (!useCustomMode)
-            {
-                activePresetIdx = Mathf.Clamp(activePresetIdx, 0, presets.Length - 1);
-                presets[activePresetIdx].ApplyToMaterial(mat, customK);
-            }
-            else
-            {
-                var custom = new CTSSVariationPreset
-                {
-                    name = "Custom",
-                    keyword = "_CTSS_VAR_CUSTOM",
-                    useCtss = customCtss,
-                    useSer = customSer,
-                    useTransparency = customTransp,
-                    traversal = customTrav,
-                    bitmask = customMask,
-                    shadow = customShadow,
-                    ssaaFactor = customAA
-                };
-                custom.ApplyToMaterial(mat, customK);
-            }
+            activePresetIdx = Mathf.Clamp(activePresetIdx, 0, presets.Length - 1);
+            presets[activePresetIdx].ApplyToMaterial(mat, customK);
         }
 
         public static int GetUnixTime()
@@ -166,10 +134,9 @@ namespace shaders
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus))
                 cameraMoveSpeed = Mathf.Max(0.05f, cameraMoveSpeed - 0.1f);
 
-            if (Input.GetKeyDown(KeyCode.T))
+            if (Input.GetKeyDown(KeyCode.T) && IsCurrentSceneTransparent() && presets.Length >= 4)
             {
-                useCustomMode = true;
-                customTransp = !customTransp;
+                activePresetIdx = (activePresetIdx == 3) ? 2 : 3;
                 ApplyActiveStateToMaterial();
             }
 
@@ -183,7 +150,6 @@ namespace shaders
                 TriggerBenchmark(true);
             }
 
-            // Troca de cena/shader em tempo real
             if (Input.GetKeyDown(KeyCode.Alpha1)) SwitchShader("Unlit/primitives");
             if (Input.GetKeyDown(KeyCode.Alpha2)) SwitchShader("Unlit/transparency");
             if (Input.GetKeyDown(KeyCode.Alpha3)) SwitchShader("Unlit/sponza");
@@ -238,8 +204,8 @@ namespace shaders
             if (benchmark != null && benchmark.HideOverlayForCapture) return;
             if (presets == null || presets.Length == 0) return;
 
-            GUILayout.BeginArea(new Rect(12, 12, 340, 650), GUI.skin.box);
-            GUILayout.Label($"<b>CTSS Modular Controller</b> ({CurrentSceneShortName()})");
+            GUILayout.BeginArea(new Rect(12, 12, 340, 520), GUI.skin.box);
+            GUILayout.Label($"<b>CTSS Controller</b> ({CurrentSceneShortName()})");
 
             if (benchmark != null && benchmark.IsRunning)
             {
@@ -248,57 +214,20 @@ namespace shaders
                 return;
             }
 
-            // Isolated Preset Selector vs Custom Mode
+            GUILayout.Label("<b>Active Preset:</b>");
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button(!useCustomMode ? "[ON] Isolated Preset" : "Isolated Preset"))
+            if (GUILayout.Button("<", GUILayout.Width(28)))
             {
-                useCustomMode = false;
+                activePresetIdx = (activePresetIdx + presets.Length - 1) % presets.Length;
                 ApplyActiveStateToMaterial();
             }
-            if (GUILayout.Button(useCustomMode ? "[ON] Custom Runtime" : "Custom Runtime"))
+            GUILayout.Label(presets[activePresetIdx].name);
+            if (GUILayout.Button(">", GUILayout.Width(28)))
             {
-                useCustomMode = true;
+                activePresetIdx = (activePresetIdx + 1) % presets.Length;
                 ApplyActiveStateToMaterial();
             }
             GUILayout.EndHorizontal();
-
-            if (!useCustomMode)
-            {
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("<", GUILayout.Width(28)))
-                {
-                    activePresetIdx = (activePresetIdx + presets.Length - 1) % presets.Length;
-                    ApplyActiveStateToMaterial();
-                }
-                GUILayout.Label(presets[activePresetIdx].name);
-                if (GUILayout.Button(">", GUILayout.Width(28)))
-                {
-                    activePresetIdx = (activePresetIdx + 1) % presets.Length;
-                    ApplyActiveStateToMaterial();
-                }
-                GUILayout.EndHorizontal();
-            }
-            else
-            {
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button($"CTSS: {(customCtss ? "ON" : "OFF")}")) { customCtss = !customCtss; ApplyActiveStateToMaterial(); }
-                if (GUILayout.Button($"SER: {(customSer ? "ON" : "OFF")}")) { customSer = !customSer; ApplyActiveStateToMaterial(); }
-                if (GUILayout.Button($"Transp: {(customTransp ? "ON" : "OFF")}")) { customTransp = !customTransp; ApplyActiveStateToMaterial(); }
-                GUILayout.EndHorizontal();
-
-                if (GUILayout.Button($"Traversal: {customTrav}"))
-                {
-                    customTrav = (TraversalMode)(((int)customTrav + 1) % 5);
-                    ApplyActiveStateToMaterial();
-                }
-                if (GUILayout.Button($"Bitmask: {customMask}"))
-                {
-                    customMask = (BitmaskMode)(((int)customMask + 1) % 3);
-                    ApplyActiveStateToMaterial();
-                }
-                customShadow = ShadowMode.TranslucentColored;
-                GUILayout.Label("Shadow: TranslucentColored (Fixed)");
-            }
 
             GUILayout.Space(6);
             GUILayout.Label("<b>Side-by-Side Comparison & Benchmark:</b>");
@@ -318,7 +247,7 @@ namespace shaders
             {
                 TriggerBenchmark(true, new[] { presets[comparePairAIdx], presets[comparePairBIdx] }, 2);
             }
-            if (GUILayout.Button("Side-by-Side Full Suite Screenshots [G]"))
+            if (GUILayout.Button("Side-by-Side Suite Screenshots [G]"))
             {
                 TriggerBenchmark(true, presets, 3);
             }

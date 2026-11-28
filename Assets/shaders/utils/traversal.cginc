@@ -51,7 +51,6 @@ void traceCTSSSamples(
     out int numSteps,
     out float finalT)
 {
-    // Initialize output array to satisfy HLSL compiler definite-assignment checks
     for (int initIdx = 0; initIdx <= CTSS_NUM_SAMPLES; initIdx++)
     {
         samples[initIdx].position = float3(0., 0., 0.);
@@ -76,31 +75,24 @@ void traceCTSSSamples(
     float t_max = TMAX;
 
     uint hitTransMask = 0u;
+#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
     uint passTransMask = 0u;
-
-    int travMode = ctssGetTraversalMode();
-    bool transpOn = ctssTransparencyIsEnabled();
+#endif
 
     for (; numSteps < _MAX_RAYMARCH_STEPS && t < t_max && numSamples < CTSS_NUM_SAMPLES; numSteps++)
     {
         float3 p = ro + rd * t;
         float2 h;
-        if (!transpOn)
-        {
-            h = sdf(p);
-        }
-        else if (travMode == TRAVERSAL_LEGACY_SINGLE)
-        {
-            h = (hitTransMask != 0u) ? sdf_opaque(p) : sdf(p);
-        }
-        else if (travMode == TRAVERSAL_INVERSE_SDF)
-        {
-            h = querySDFMask(p, hitTransMask | passTransMask);
-        }
-        else
-        {
-            h = querySDFMask(p, hitTransMask);
-        }
+#if CTSS_ISOLATED_VARIANT && !CTSS_CFG_USE_TRANSP
+        h = sdf(p);
+#elif CTSS_ISOLATED_VARIANT && (CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
+        h = querySDFMask(p, hitTransMask | passTransMask);
+#elif CTSS_ISOLATED_VARIANT && (CTSS_CFG_TRAVERSAL == TRAVERSAL_SKIP_MASK || CTSS_CFG_TRAVERSAL == TRAVERSAL_SKIP_BORDER)
+        h = querySDFMask(p, hitTransMask);
+#else
+        if (!ctssTransparencyIsEnabled()) h = sdf(p);
+        else h = querySDFMask(p, hitTransMask);
+#endif
 
         float coneRad = t * tan_theta;
         float coneOcclusion = (1. - h.x / coneRad) / 2.;
@@ -110,20 +102,21 @@ void traceCTSSSamples(
         bool hardHit = OCCLUSION_HARD < coneOcclusion;
         bool fullHit = OCCLUSION_STOP < coneOcclusion;
 
-        if (transpOn && (travMode == TRAVERSAL_INVERSE_SDF || travMode == TRAVERSAL_SKIP_BORDER) &&
-            isTransparentSample(h.y) && h.x <= eps)
+#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && (CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF || CTSS_CFG_TRAVERSAL == TRAVERSAL_SKIP_BORDER))
+        if (isTransparentSample(h.y) && h.x <= eps)
         {
             hasHit = true;
             hardHit = true;
             fullHit = true;
         }
+#endif
 
         bool hitEntry = hasHit && !hasHitP;
         bool hitExit = !hasHit && hasHitP;
         bool hardHitEntry = hardHit && !hardHitP;
 
-        if ((travMode >= TRAVERSAL_SKIP_MASK) &&
-            hasHit && !hitEntry && isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y))
+#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && CTSS_CFG_TRAVERSAL >= TRAVERSAL_SKIP_MASK)
+        if (hasHit && !hitEntry && isTransparentSample(samples[numSamples].id) && !isTransparentSample(h.y))
         {
             samples[numSamples].t_out = CONE_BACKTRACE_T(t, tan_theta);
             numSamples++;
@@ -136,6 +129,7 @@ void traceCTSSSamples(
             hitEntry = true;
             hardHitEntry = hardHit;
         }
+#endif
 
         hasHitP = hasHit;
         hardHitP = hardHit;
@@ -159,8 +153,7 @@ void traceCTSSSamples(
             if (hardHitEntry && !hasHardHit)
             {
                 hasHardHit = true;
-                bool useLegacyHardHit = (travMode == TRAVERSAL_LEGACY_SINGLE || travMode == TRAVERSAL_LEGACY_JUMP);
-                if (useLegacyHardHit || (!hitEntry && abs(hP.y - h.y) < 0.1))
+                if (!hitEntry && abs(hP.y - h.y) < 0.1)
                 {
                     float t_s = tP + hP.x;
                     samples[numSamples].t_s = t_s;
@@ -187,71 +180,47 @@ void traceCTSSSamples(
         if (fullHit)
         {
             bool handledTransparent = false;
+#if !CTSS_ISOLATED_VARIANT || CTSS_CFG_USE_TRANSP
             if (isTransparentSample(h.y))
             {
                 uint layerBit = transLayerBit(h.y);
-                if (travMode == TRAVERSAL_LEGACY_SINGLE)
+    #if CTSS_ISOLATED_VARIANT && (CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
+                if (((hitTransMask | passTransMask) & layerBit) == 0u)
                 {
-                    if (hitTransMask == 0u)
+                    if (queryPassingMask(p, layerBit).x < 1e9)
                     {
-                        hitTransMask = 1u;
-                        hasHitP = false;
-                        hardHitP = false;
-                        t += max(coneRad * 2.5, 0.08);
-                        handledTransparent = true; // legacy falls through without didJump reset
+                        passTransMask |= layerBit;
+                        if (h.x >= -eps)
+                        {
+                            t += max(eps * 2.0, h.x + eps);
+                        }
                     }
+                    else
+                    {
+                        hitTransMask = 0xFFFFFFFFu;
+                        t += max(eps * 2.0, coneRad * 0.5);
+                    }
+                    handledTransparent = true;
+                    didJump = true;
                 }
-                else if (travMode == TRAVERSAL_LEGACY_JUMP)
+    #else
+                if ((hitTransMask & layerBit) == 0u)
                 {
-                    if ((hitTransMask & layerBit) == 0u)
+                    if (queryPassingMask(p, layerBit).x < 1e9)
                     {
                         hitTransMask |= layerBit;
-                        hasHitP = false;
-                        hardHitP = false;
-                        t += (queryPassingMask(p, layerBit).x < 1e9) ? max(coneRad * 2.5, 0.18) : max(coneRad * 2.5, 0.10);
-                        handledTransparent = true; // legacy falls through without didJump reset
                     }
-                }
-                else if (travMode == TRAVERSAL_SKIP_MASK || travMode == TRAVERSAL_SKIP_BORDER)
-                {
-                    if ((hitTransMask & layerBit) == 0u)
+                    else
                     {
-                        if (queryPassingMask(p, layerBit).x < 1e9)
-                        {
-                            hitTransMask |= layerBit;
-                        }
-                        else
-                        {
-                            hitTransMask = 0xFFFFFFFFu;
-                            t += max(coneRad * 1.0, 0.02);
-                        }
-                        handledTransparent = true;
-                        didJump = true;
+                        hitTransMask = 0xFFFFFFFFu;
+                        t += max(coneRad * 1.0, 0.02);
                     }
+                    handledTransparent = true;
+                    didJump = true;
                 }
-                else // TRAVERSAL_INVERSE_SDF
-                {
-                    if (((hitTransMask | passTransMask) & layerBit) == 0u)
-                    {
-                        if (queryPassingMask(p, layerBit).x < 1e9)
-                        {
-                            passTransMask |= layerBit;
-                            if (h.x >= -eps)
-                            {
-                                t += max(eps * 2.0, h.x + eps);
-                            }
-                        }
-                        else
-                        {
-                            hitTransMask = 0xFFFFFFFFu;
-                            t += max(eps * 2.0, coneRad * 0.5);
-                        }
-                        handledTransparent = true;
-                        didJump = true;
-                    }
-                }
+    #endif
             }
-
+#endif
             if (!handledTransparent)
             {
                 hasFullHit = true;
@@ -279,7 +248,8 @@ void traceCTSSSamples(
             float baseStep = max(step, CONE_RAD_STEP_MULT * coneRad);
 #endif
 
-            if (transpOn && (travMode == TRAVERSAL_INVERSE_SDF) && passTransMask != 0u)
+#if !CTSS_ISOLATED_VARIANT || (CTSS_CFG_USE_TRANSP && CTSS_CFG_TRAVERSAL == TRAVERSAL_INVERSE_SDF)
+            if (passTransMask != 0u)
             {
                 float2 hPass = queryPassingMask(p, passTransMask);
                 bool exitedAll = false;
@@ -312,6 +282,7 @@ void traceCTSSSamples(
                 }
             }
             else
+#endif
             {
                 t += baseStep;
             }

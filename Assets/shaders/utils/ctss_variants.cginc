@@ -3,167 +3,43 @@
 
 #include "ctss_types.cginc"
 
-// Maps curated #pragma multi_compile keywords into static compile-time strategy flags
-// so each benchmark variation compiles into an isolated zero-branch GPU binary.
-// Transparency variants vary strictly across 2 dimensions (Traversal x Bitmask),
-// with Shadows locked to SHADOW_TRANSLUCENT_COLOR.
+// Branch: feat/unity-invsdf-dynk
+// Single fixed transparency configuration: InvSDF (with SkipMask) + DynK + ColoredShad.
+// Eliminates multi-variant transparency #pragma multi_compile overhead in Unity.
 
 #if defined(NO_CTSS) || defined(_CTSS_VAR_SPHERE_TRACE)
     #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 0
-    #define CTSS_CFG_USE_SER  0
+    #define CTSS_CFG_USE_CTSS   0
+    #define CTSS_CFG_USE_SER    0
     #define CTSS_CFG_USE_TRANSP 0
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_OPAQUE
+    #define CTSS_CFG_TRAVERSAL  TRAVERSAL_INVERSE_SDF
+    #define CTSS_CFG_BITMASK    BITMASK_DYNAMIC_MULT
+    #define CTSS_CFG_SHADOW     SHADOW_OPAQUE
 #elif defined(_CTSS_VAR_CTSS_ONLY)
     #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  0
+    #define CTSS_CFG_USE_CTSS   1
+    #define CTSS_CFG_USE_SER    0
     #define CTSS_CFG_USE_TRANSP 0
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_OPAQUE
+    #define CTSS_CFG_TRAVERSAL  TRAVERSAL_INVERSE_SDF
+    #define CTSS_CFG_BITMASK    BITMASK_DYNAMIC_MULT
+    #define CTSS_CFG_SHADOW     SHADOW_OPAQUE
 #elif defined(_CTSS_VAR_CTSS_SER)
     #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
+    #define CTSS_CFG_USE_CTSS   1
+    #define CTSS_CFG_USE_SER    1
     #define CTSS_CFG_USE_TRANSP 0
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_OPAQUE
-
-// Row 1: Traversal = LEGACY_SINGLE (x 3 Bitmask modes)
-#elif defined(_CTSS_VAR_SINGLE_BREAK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_LEGACY_SINGLE
-    #define CTSS_CFG_BITMASK   BITMASK_LEGACY_BREAK
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_SINGLE_SPILL)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_LEGACY_SINGLE
-    #define CTSS_CFG_BITMASK   BITMASK_FIXED_SPILLOVER
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_SINGLE_DYNK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_LEGACY_SINGLE
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-
-// Row 2: Traversal = LEGACY_JUMP 0.18 (x 3 Bitmask modes)
-#elif defined(_CTSS_VAR_JUMP_BREAK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_LEGACY_JUMP
-    #define CTSS_CFG_BITMASK   BITMASK_LEGACY_BREAK
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_JUMP_SPILL)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_LEGACY_JUMP
-    #define CTSS_CFG_BITMASK   BITMASK_FIXED_SPILLOVER
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_JUMP_DYNK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_LEGACY_JUMP
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-
-// Row 3: Traversal = SKIP_MASK (x 3 Bitmask modes)
-#elif defined(_CTSS_VAR_SKIP_BREAK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_SKIP_MASK
-    #define CTSS_CFG_BITMASK   BITMASK_LEGACY_BREAK
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_SKIP_SPILL)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_SKIP_MASK
-    #define CTSS_CFG_BITMASK   BITMASK_FIXED_SPILLOVER
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_SKIP_DYNK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_SKIP_MASK
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-
-// Row 4: Traversal = SKIP_BORDER (SkipMask + h.x <= eps Border Convergence) x 3 Bitmask modes
-#elif defined(_CTSS_VAR_SKIPBORDER_BREAK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_SKIP_BORDER
-    #define CTSS_CFG_BITMASK   BITMASK_LEGACY_BREAK
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_SKIPBORDER_SPILL)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_SKIP_BORDER
-    #define CTSS_CFG_BITMASK   BITMASK_FIXED_SPILLOVER
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_SKIPBORDER_DYNK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_SKIP_BORDER
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-
-// Row 5: Traversal = INVERSE_SDF (x 3 Bitmask modes)
-#elif defined(_CTSS_VAR_INVSDF_BREAK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
-    #define CTSS_CFG_BITMASK   BITMASK_LEGACY_BREAK
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_INVSDF_SPILL)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
-    #define CTSS_CFG_BITMASK   BITMASK_FIXED_SPILLOVER
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
-#elif defined(_CTSS_VAR_INVSDF_DYNK)
-    #define CTSS_ISOLATED_VARIANT 1
-    #define CTSS_CFG_USE_CTSS 1
-    #define CTSS_CFG_USE_SER  1
-    #define CTSS_CFG_USE_TRANSP 1
-    #define CTSS_CFG_TRAVERSAL TRAVERSAL_INVERSE_SDF
-    #define CTSS_CFG_BITMASK   BITMASK_DYNAMIC_MULT
-    #define CTSS_CFG_SHADOW    SHADOW_TRANSLUCENT_COLOR
+    #define CTSS_CFG_TRAVERSAL  TRAVERSAL_INVERSE_SDF
+    #define CTSS_CFG_BITMASK    BITMASK_DYNAMIC_MULT
+    #define CTSS_CFG_SHADOW     SHADOW_OPAQUE
 #else
-    #define CTSS_ISOLATED_VARIANT 0
+    // Default / _CTSS_VAR_INVSDF_DYNK: Fixed InvSDF + DynK + ColoredShad
+    #define CTSS_ISOLATED_VARIANT 1
+    #define CTSS_CFG_USE_CTSS   1
+    #define CTSS_CFG_USE_SER    1
+    #define CTSS_CFG_USE_TRANSP 1
+    #define CTSS_CFG_TRAVERSAL  TRAVERSAL_INVERSE_SDF
+    #define CTSS_CFG_BITMASK    BITMASK_DYNAMIC_MULT
+    #define CTSS_CFG_SHADOW     SHADOW_TRANSLUCENT_COLOR
 #endif
 
 #endif
