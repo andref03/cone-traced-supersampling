@@ -67,7 +67,8 @@ float4 inspectCTSSPixelSlot(
         activeK = computeDynamicK(samples, numSamples);
     }
     #endif
-    for (int kz = ctssLoopZero(); kz < activeK; kz++) k_masks[kz] = 0;
+    UNITY_LOOP
+    for (int kz = 0; kz < activeK; kz++) k_masks[kz] = 0;
 #endif
 
     float3 colorTotal = float3(0., 0., 0.);
@@ -82,7 +83,8 @@ float4 inspectCTSSPixelSlot(
     float4 capturedEx0 = float4(0.0, 0.0, 0.0, 0.0);
     float4 capturedEx1 = float4(0.0, 0.0, 0.0, 0.0);
 
-    for (int i = ctssLoopZero(); i < numSamples; i++)
+    UNITY_LOOP
+    for (int i = 0; i < numSamples; i++)
     {
         sample_ctss smp = samples[i];
         float3 nor = calcNormal(smp.position);
@@ -103,7 +105,8 @@ float4 inspectCTSSPixelSlot(
             float alpha = getSampleAlpha(smp.id);
             int assigned = 0;
             int totalAddedBits = 0;
-            for (int m = ctssLoopZero(); m < activeK; m++)
+            UNITY_LOOP
+            for (int m = 0; m < activeK; m++)
             {
                 int bitsAtM = (visibilityMaskCrt & (~k_masks[m])) & (~assigned);
                 if (bitsAtM != 0)
