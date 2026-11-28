@@ -48,18 +48,5 @@ Shader "Unlit/primitives"
             #include "utils/scene_entry.cginc"
             ENDCG
         }
-
-        Pass
-        {
-            Name "CTSSInspect"
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #pragma target 4.5
-            #define CTSS_INSPECT_PASS 1
-            #define SCENE SCENE_PRIMITIVES
-            #include "utils/scene_entry.cginc"
-            ENDCG
-        }
     }
 }
