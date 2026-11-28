@@ -79,8 +79,6 @@ namespace shaders
 
         void Awake()
         {
-            Shader.SetGlobalInt("_ZERO", 0);
-
             var rend = GetComponent<Renderer>();
             if (rend == null) return;
             mat = rend.material;

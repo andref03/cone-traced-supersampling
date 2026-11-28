@@ -86,21 +86,24 @@ float2 querySDF(in float3 p, in bool hitL1, in bool hitL2) { return querySDF(p, 
 
 #ifndef CTSS_ZERO_DEFINED
 #define CTSS_ZERO_DEFINED
-uniform int _ZERO;
+int ctssLoopZero() { return (_Time.y < -1000.0) ? 1 : 0; }
 #endif
 
 /* ---------------------------------------- */
 
 float4 calcNormalH4( float3 pos, const float h ) // for function f(p)
 {
+    static const float3 kAxialDirs[6] = {
+        float3( 1.0,  0.0,  0.0), float3(-1.0,  0.0,  0.0),
+        float3( 0.0,  1.0,  0.0), float3( 0.0, -1.0,  0.0),
+        float3( 0.0,  0.0,  1.0), float3( 0.0,  0.0, -1.0)
+    };
     float h0 = sdf(pos).x;
     float3 grad = float3(0.0, 0.0, 0.0);
     float laplacian = -6.0 * h0;
-    for (int i = min(_ZERO, 0); i < 6; i++)
+    for (int i = ctssLoopZero(); i < 6; i++)
     {
-        int axis = i >> 1;
-        float sgn = ((i & 1) == 0) ? 1.0 : -1.0;
-        float3 dir = float3(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0) * sgn;
+        float3 dir = kAxialDirs[i];
         float d = sdf(pos + dir * h).x;
         grad += dir * d;
         laplacian += d;
@@ -133,11 +136,16 @@ float3 calcNormalH( float3 pos, const float h ) // for function f(p)
 #elif NORMAL_IMPL==NORMAL_IMPL_SHADERTOY
 float3 calcNormalH( float3 pos, const float h )
 {
-    // min(_ZERO, 0) prevents HLSLcc from inlining sdf() 4 times
+    static const float3 kTetraDirs[4] = {
+        float3( 0.5773, -0.5773, -0.5773),
+        float3(-0.5773, -0.5773,  0.5773),
+        float3(-0.5773,  0.5773, -0.5773),
+        float3( 0.5773,  0.5773,  0.5773)
+    };
     float3 n = float3(0., 0., 0.);
-    for (int i = min(_ZERO, 0); i < 4; i++)
+    for (int i = ctssLoopZero(); i < 4; i++)
     {
-        float3 e = 0.5773 * (2. * float3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.);
+        float3 e = kTetraDirs[i];
         n += e * sdf(pos + h * e).x;
     }
     return (dot(n, n) > 1e-20) ? normalize(n) : float3(0.0, 1.0, 0.0);

@@ -47,9 +47,9 @@ float4 frag(v_out i) : SV_Target
     return mainImage(_INSPECT_PIXEL.xy);
 }
 #else
-fixed4 frag(v_out i) : SV_Target
+float4 frag(v_out i) : SV_Target
 {
-    fixed4 col = mainImage(i.pixel);
+    float4 col = mainImage(i.pixel);
     return col;
 }
 #endif
