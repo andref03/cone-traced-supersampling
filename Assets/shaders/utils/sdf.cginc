@@ -84,7 +84,10 @@ float2 querySDF(in float3 p, in bool hitL1, in bool hitL2) { return querySDF(p, 
 
 #include "sdfs/normal_defs.cginc"
 
+#ifndef CTSS_ZERO_DEFINED
+#define CTSS_ZERO_DEFINED
 uniform int _ZERO;
+#endif
 
 /* ---------------------------------------- */
 
