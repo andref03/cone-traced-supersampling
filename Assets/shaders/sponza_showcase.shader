@@ -40,6 +40,7 @@
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma target 4.5
 
             #pragma multi_compile __ NO_CTSS
 

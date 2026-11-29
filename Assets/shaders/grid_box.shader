@@ -40,6 +40,8 @@
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma target 5.0
+            #pragma multi_compile _CTSS_MODE_CTSS_SER _CTSS_MODE_CTSS _CTSS_MODE_ST
 
             //------------------------------------------------------------------
 
