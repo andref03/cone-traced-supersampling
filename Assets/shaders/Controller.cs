@@ -14,6 +14,7 @@ namespace shaders
 
         private Material mat;
         private CTSSBenchmark benchmark;
+        private CTSSPixelInspector inspector;
         private Vector4 mousePos = new Vector4(1f, 0f, 0f, 0f);
 
         [Header("Camera Controls")]
@@ -34,6 +35,7 @@ namespace shaders
         public Material ActiveMaterial => mat;
         public string ActiveSceneShortName => CurrentSceneShortName();
         public bool IsTransparentScene => IsCurrentSceneTransparent();
+        public string CurrentModeKeyword => ActiveModeKeyword();
 
         public static void SetModeKeyword(Material m, string activeKeyword)
         {
@@ -64,6 +66,11 @@ namespace shaders
             if (benchmark == null)
                 benchmark = gameObject.AddComponent<CTSSBenchmark>();
             benchmark.Bind(this);
+
+            inspector = GetComponent<CTSSPixelInspector>();
+            if (inspector == null)
+                inspector = gameObject.AddComponent<CTSSPixelInspector>();
+            inspector.Bind(this);
         }
 
         private bool IsCurrentSceneTransparent()
@@ -114,6 +121,7 @@ namespace shaders
             if (mat.HasProperty("_SHOW_TRANS_2")) mat.SetFloat("_SHOW_TRANS_2", showTrans2 ? 1f : 0f);
             if (mat.HasProperty("_SHOW_TRANS_3")) mat.SetFloat("_SHOW_TRANS_3", showTrans3 ? 1f : 0f);
             if (mat.HasProperty("_MousePos")) mat.SetVector("_MousePos", mousePos);
+            inspector?.ReInspectIfOpen();
         }
 
         public void SwitchSceneByShader(string shaderName)
@@ -152,12 +160,27 @@ namespace shaders
             {
                 mousePos.y = Mathf.Clamp(mousePos.y, -0.3f, 1.25f);
                 mat.SetVector("_MousePos", mousePos);
+                inspector?.ReInspectIfOpen();
+            }
+
+            if (Input.GetKeyDown(KeyCode.Escape) && inspector != null && inspector.IsOpen)
+                inspector.Close();
+
+            // Right-click on viewport to inspect K-bitmask occupancy matrix at that pixel
+            if (Input.GetMouseButtonDown(1) && inspector != null)
+            {
+                Vector2 mp = Input.mousePosition;
+                float guiY = Screen.height - mp.y;
+                bool overCtrl = new Rect(12, 12, 330, 285).Contains(new Vector2(mp.x, guiY));
+                if (!overCtrl && !inspector.IsPointerOverPanel(mp))
+                    inspector.InspectPixel(Mathf.RoundToInt(mp.x), Mathf.RoundToInt(mp.y));
             }
 
             if (Input.GetKeyDown(KeyCode.R))
             {
                 mousePos = new Vector4(1f, 0f, 0f, 0f);
                 mat.SetVector("_MousePos", mousePos);
+                inspector?.ReInspectIfOpen();
             }
 
             if (Input.GetKeyDown(KeyCode.S))
@@ -200,9 +223,10 @@ namespace shaders
         {
             if (benchmark != null && benchmark.HideHUD) return;
 
-            GUILayout.BeginArea(new Rect(12, 12, 330, 265), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(12, 12, 330, 285), GUI.skin.box);
             GUILayout.Label($"<b>CTSS Clean</b> ({CurrentSceneShortName()}) — {smoothedMs:F1} ms ({1000f / Mathf.Max(0.1f, smoothedMs):F0} FPS)");
             GUILayout.Label($"Mode: <b>{ActiveModeLabel()}</b> | API: {SystemInfo.graphicsDeviceType}");
+            GUILayout.Label("<size=10>Clique Direito: Inspecionar matriz K-bitmasks</size>");
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Button($"CTSS:{(useCTSS ? "ON" : "OFF")} [C]")) { useCTSS = !useCTSS; ApplyStateToMaterial(); }
@@ -219,7 +243,7 @@ namespace shaders
                 aaFactor = (aaFactor == 1) ? 2 : (aaFactor == 2 ? 4 : 1);
                 ApplyStateToMaterial();
             }
-            if (GUILayout.Button("Reset [R]")) { mousePos = new Vector4(1f, 0f, 0f, 0f); mat.SetVector("_MousePos", mousePos); }
+            if (GUILayout.Button("Reset [R]")) { mousePos = new Vector4(1f, 0f, 0f, 0f); mat.SetVector("_MousePos", mousePos); inspector?.ReInspectIfOpen(); }
             if (GUILayout.Button("Shot [S]")) ScreenCapture.CaptureScreenshot("screenshot-" + GetUnixTime() + ".png");
             if (GUILayout.Button((benchmark != null && benchmark.PanelOpen) ? "<b>Bench [B]</b>" : "Bench [B]"))
                 benchmark?.TogglePanel();
