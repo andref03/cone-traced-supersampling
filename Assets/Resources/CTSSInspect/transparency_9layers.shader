@@ -31,8 +31,8 @@ Shader "Hidden/CTSSInspect/transparency_9layers"
                 if (_CAMERA_STATIC) t *= 0.0;
 
                 float2 mo = _MousePos.xy + float2(0.34, 0.22);
-                float3 ta = float3(0.0, 0.42, 0.40);
-                float3 ro = ta + 5.8 * float3(sin(6.28 * (mo.x + t)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t)));
+                float3 ta = float3(0.0, 0.42, 0.55);
+                float3 ro = ta + 8.0 * float3(sin(6.28 * (mo.x + t)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t)));
                 return inspectCTSSPixel(i.uv, ro, ta, 3.5);
             }
             ENDCG

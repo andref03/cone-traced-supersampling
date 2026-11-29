@@ -63,8 +63,8 @@ Shader "Unlit/transparency_9layers"
                     t *= 0.0;
 
                 float2 mo = _MousePos.xy + float2(0.34, 0.22);
-                float3 ta = float3(0.0, 0.42, 0.40);
-                float3 ro = ta + 5.8 * float3(sin(6.28 * (mo.x + t)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t)));
+                float3 ta = float3(0.0, 0.42, 0.55);
+                float3 ro = ta + 8.0 * float3(sin(6.28 * (mo.x + t)), 0.85 * mo.y + 0.15, cos(6.28 * (mo.x + t)));
 
                 float tan_theta = 2.0 * PIXEL_SIZE_MULT / _ScreenParams.y / FOCAL_LENGTH;
                 float3 col = pixelColor(pixel, ro, ta, tan_theta, FOCAL_LENGTH);

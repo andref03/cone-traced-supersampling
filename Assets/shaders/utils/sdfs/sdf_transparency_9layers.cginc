@@ -12,15 +12,15 @@ float2 sdf_opaque(in float3 p)
 {
     float2 res = float2(1e10, 0.0);
     res = opU(res, float2(sdPlane(p, 0.0), ID_FLOOR));
-    res = opU(res, float2(sdTorus((p - float3(0.0, 0.42, 2.35)).xzy, float2(0.28, 0.09)), ID_OPAQUE_GOLD_TORUS));
-    res = opU(res, float2(sdSphere(p - float3(-0.70, 0.42, 2.35), 0.35), ID_OPAQUE_RED_SPHERE));
-    res = opU(res, float2(sdBox(p - float3(0.70, 0.52, 2.35), float3(0.18, 0.52, 0.18)), ID_OPAQUE_BLUE_BOX));
+    res = opU(res, float2(sdTorus((p - float3(0.0, 0.42, 3.70)).xzy, float2(0.28, 0.09)), ID_OPAQUE_GOLD_TORUS));
+    res = opU(res, float2(sdSphere(p - float3(-0.70, 0.42, 3.70), 0.35), ID_OPAQUE_RED_SPHERE));
+    res = opU(res, float2(sdBox(p - float3(0.70, 0.52, 3.70), float3(0.18, 0.52, 0.18)), ID_OPAQUE_BLUE_BOX));
     return res;
 }
 
 float2 evalTransLayer9(in float3 p, int idx)
 {
-    float z = -1.20 + 0.35 * float(idx - 1);
+    float z = -2.20 + 0.62 * float(idx - 1);
     float id = 100.0 + float(idx);
     if (idx == 1) return float2(sdRoundBox(p - float3(-0.08, 0.41, z), float3(0.40, 0.36, 0.04), 0.04), id);
     if (idx == 2) return float2(sdBox(p - float3(0.06, 0.40, z), float3(0.38, 0.38, 0.04)), id);
@@ -36,8 +36,8 @@ float2 evalTransLayer9(in float3 p, int idx)
 float2 sdf_query_mask_9(in float3 p, uint skipMask)
 {
     float2 res = sdf_opaque(p);
-    // Conservative exact AABB enclosing all 9 glass layers (x:[-0.52,0.49], y:[0.01,0.81], z:[-1.28,1.98])
-    if (sdBox(p - float3(0.0, 0.42, 0.35), float3(0.55, 0.45, 1.65)) < res.x)
+    // Conservative exact AABB enclosing all 9 glass layers (x:[-0.52,0.49], y:[0.01,0.81], z:[-2.28,3.14])
+    if (sdBox(p - float3(0.0, 0.42, 0.45), float3(0.55, 0.45, 2.85)) < res.x)
     {
         UNITY_LOOP
         for (int idx = 1; idx <= 9; idx++)
