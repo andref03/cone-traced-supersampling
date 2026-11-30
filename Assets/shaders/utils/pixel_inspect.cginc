@@ -302,7 +302,8 @@ float4 inspectCTSSPixel(float2 slotUV, float3 ro, float3 ta, float focal_length)
 #endif
 
 #ifdef USE_TRANSPARENCY
-    int activeK = clamp(_TRANSPARENCY_K, 2, MAX_K_MASKS);
+    int maxK = clamp(_TRANSPARENCY_K_MAX, 2, MAX_K_MASKS);
+    int activeK = clamp(_TRANSPARENCY_K, 2, maxK);
     if (numSamples > 0)
     {
         float transmittance = 1.0;
@@ -324,7 +325,7 @@ float4 inspectCTSSPixel(float2 slotUV, float3 ro, float3 ta, float focal_length)
             }
         }
         if (transmittance > 0.001) leastPart = min(leastPart, transmittance);
-        activeK = clamp((int)ceil(1.0 / max(leastPart, 1.0 / (float)MAX_K_MASKS) - 1e-5), 2, MAX_K_MASKS);
+        activeK = clamp((int)ceil(1.0 / max(leastPart, 1.0 / (float)maxK) - 1e-5), 2, maxK);
     }
     uint km_p0 = 0u, km_p1 = 0u, km_p2 = 0u, km_p3 = 0u, km_p4 = 0u, km_full = 0u;
 #else

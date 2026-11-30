@@ -1,5 +1,10 @@
 Shader "Hidden/CTSSInspect/transparency_9layers"
 {
+    Properties
+    {
+        _TRANSPARENCY_K ("Transparency K Base", Int) = 8
+        _TRANSPARENCY_K_MAX ("Transparency K Max", Int) = 16
+    }
     SubShader
     {
         Cull Off ZWrite Off ZTest Always

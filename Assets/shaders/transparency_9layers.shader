@@ -14,6 +14,7 @@ Shader "Unlit/transparency_9layers"
 
         [Header(Transparency Settings)]
         _TRANSPARENCY_K ("Transparency K Levels (2..16)", Int) = 8
+        _TRANSPARENCY_K_MAX ("Transparency K Max (2..16)", Int) = 16
 
         [Header(Subpixel Edge Resolve)]
         _SUBPIXEL_EDGE_RESOLVE_CONE_MULT ("SER_CONE_MULT", Range(0.01, 10.0)) = 1.0

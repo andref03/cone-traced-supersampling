@@ -145,6 +145,7 @@ namespace shaders
             CopyFloat(dst, src, "_CAMERA_SPEED");
             CopyFloat(dst, src, "_CAMERA_SPIN");
             CopyInt(dst, src, "_TRANSPARENCY_K");
+            CopyInt(dst, src, "_TRANSPARENCY_K_MAX");
             CopyFloat(dst, src, "_TRANSPARENT_ALPHA_1");
             CopyFloat(dst, src, "_TRANSPARENT_ALPHA_2");
             CopyFloat(dst, src, "_TRANSPARENT_ALPHA_3");

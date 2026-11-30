@@ -1,4 +1,4 @@
-﻿#ifndef RENDER_DEFS_H
+#ifndef RENDER_DEFS_H
 #define RENDER_DEFS_H
 
 /* ---------------------------------------- */
@@ -68,6 +68,8 @@ float _SUBPIXEL_EDGE_RESOLVE_CURVATURE_THRESHOLD = 0.00001;
 
 #ifdef USE_TRANSPARENCY
 int _TRANSPARENCY_K = 4;
+// Runtime ceiling for adaptive K. MAX_K_MASKS remains the shader's storage/loop limit.
+int _TRANSPARENCY_K_MAX = MAX_K_MASKS;
 float _TRANSPARENT_ALPHA_1 = 0.45;
 float _TRANSPARENT_ALPHA_2 = 0.55;
 float _TRANSPARENT_ALPHA_3 = 0.30;

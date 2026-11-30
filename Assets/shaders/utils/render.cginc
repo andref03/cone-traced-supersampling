@@ -1,4 +1,4 @@
-﻿#ifndef RENDER_H
+#ifndef RENDER_H
 #define RENDER_H
 
 #include "sdf.cginc"
@@ -394,7 +394,8 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
 #ifdef USE_CTSS_WEIGHTED
     #ifdef USE_TRANSPARENCY
     // Compute Dynamic K inline (no array parameter copies)
-    int activeK = clamp(_TRANSPARENCY_K, 2, MAX_K_MASKS);
+    int maxK = clamp(_TRANSPARENCY_K_MAX, 2, MAX_K_MASKS);
+    int activeK = clamp(_TRANSPARENCY_K, 2, maxK);
     if (numSamples > 0)
     {
         float transmittance = 1.0;
@@ -416,7 +417,7 @@ float3 render(const float3 ro, const float3 rd, const float tan_theta, const flo
             }
         }
         if (transmittance > 0.001) leastPart = min(leastPart, transmittance);
-        activeK = clamp((int)ceil(1.0 / max(leastPart, 1.0 / (float)MAX_K_MASKS) - 1e-5), 2, MAX_K_MASKS);
+        activeK = clamp((int)ceil(1.0 / max(leastPart, 1.0 / (float)maxK) - 1e-5), 2, maxK);
     }
     // Register-only bit-sliced K-bitmasks (5 bit-planes = exact 0..31 slot count per subpixel; ZERO TempArray)
     uint km_p0 = 0u, km_p1 = 0u, km_p2 = 0u, km_p3 = 0u, km_p4 = 0u, km_full = 0u;

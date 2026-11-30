@@ -63,6 +63,12 @@ namespace shaders
             (2560, 1440, "2560x1440 (1440p)")
         };
 
+        private static readonly string[] Table3SceneShaders =
+        {
+            "Unlit/transparency_row",
+            "Unlit/transparency_9layers"
+        };
+
         private Controller controller;
         private bool panelOpen = false;
         private bool isRunning = false;
@@ -70,6 +76,7 @@ namespace shaders
 
         private int resIdx = 0; // default 1280x720
         private bool runAllScenes = false;
+        private bool table3Only = false;
         private bool saveScreenshots = true;
         private int warmupBatches = 2;
         private int timedBatches = 8;
@@ -120,9 +127,32 @@ namespace shaders
             };
         }
 
+        private static BenchMode[] ModesForTable3()
+        {
+            // Include sphere tracing in the raw file so its legacy rel_pct_vs_st column remains valid.
+            // The dedicated Table 3 export contains only these rows and uses CTSS + SER as 100%.
+            return new[]
+            {
+                new BenchMode { label = "SphereTrace (1spp)", keyword = Controller.KW_ST, aaFactor = 1 },
+                new BenchMode { label = "CTSS + SER (1spp)", keyword = Controller.KW_CTSS_SER, aaFactor = 1 },
+                new BenchMode { label = "CTSS + Transp (1spp)", keyword = Controller.KW_TRANSP, aaFactor = 1 }
+            };
+        }
+
         public void StartBenchmark()
         {
+            StartBenchmark(false);
+        }
+
+        public void StartTable3Benchmark()
+        {
+            StartBenchmark(true);
+        }
+
+        private void StartBenchmark(bool forTable3)
+        {
             if (isRunning || controller == null || controller.ActiveMaterial == null) return;
+            table3Only = forTable3;
             abortRequested = false;
             isRunning = true;
             panelOpen = true;
@@ -136,16 +166,18 @@ namespace shaders
             int prevVSync = QualitySettings.vSyncCount;
             int prevTargetFps = Application.targetFrameRate;
             string origShader = controller.ActiveMaterial.shader != null ? controller.ActiveMaterial.shader.name : "Unlit/primitives";
+            bool isTable3Run = table3Only;
 
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = -1;
+            var res = Resolutions[isTable3Run ? 0 : resIdx];
+            string[] scenes = isTable3Run ? Table3SceneShaders : (runAllScenes ? AllSceneShaders : new[] { origShader });
 
-            var res = Resolutions[resIdx];
-            string[] scenes = runAllScenes ? AllSceneShaders : new[] { origShader };
-
-            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string outDir = Path.Combine(projectRoot, "benchmarks", $"unity_clean_{timestamp}");
+            string outputName = $"{(isTable3Run ? "unity_table3" : "unity_clean")}_{timestamp}";
+            string outDir = Path.Combine(projectRoot, "benchmarks", outputName);
+            int suffix = 1;
+            while (Directory.Exists(outDir))
+                outDir = Path.Combine(projectRoot, "benchmarks", outputName + "_" + suffix++);
             Directory.CreateDirectory(outDir);
             lastOutputDir = outDir;
 
@@ -157,23 +189,53 @@ namespace shaders
             Texture2D syncTex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
 
             var allRows = new List<BenchRow>();
+            var table3Materials = new List<Material>();
             int totalUnits = 0;
             for (int i = 0; i < scenes.Length; i++)
-                totalUnits += ModesForScene(scenes[i].Contains("transparency")).Length;
+                totalUnits += (isTable3Run ? ModesForTable3() : ModesForScene(scenes[i].Contains("transparency"))).Length;
             int doneUnits = 0;
 
             string gfxApi = SystemInfo.graphicsDeviceType.ToString();
             FrameTiming[] timings = new FrameTiming[1];
+            bool table3OutputWritten = false;
 
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
             try
             {
                 for (int sIdx = 0; sIdx < scenes.Length && !abortRequested; sIdx++)
                 {
-                    controller.SwitchSceneByShader(scenes[sIdx]);
-                    Material mat = controller.ActiveMaterial;
-                    string sceneShort = controller.ActiveSceneShortName;
-                    bool isTrans = controller.IsTransparentScene;
-                    BenchMode[] modes = ModesForScene(isTrans);
+                    Material mat;
+                    string sceneShort;
+                    bool isTrans;
+                    if (isTable3Run)
+                    {
+                        Shader sceneShader = Shader.Find(scenes[sIdx]);
+                        if (sceneShader == null || !sceneShader.isSupported)
+                            throw new InvalidOperationException("Table 3 shader missing or unsupported: " + scenes[sIdx]);
+                        mat = new Material(sceneShader);
+                        table3Materials.Add(mat);
+                        sceneShort = scenes[sIdx].Replace("Unlit/", "");
+                        isTrans = true;
+                    }
+                    else
+                    {
+                        controller.SwitchSceneByShader(scenes[sIdx]);
+                        mat = controller.ActiveMaterial;
+                        sceneShort = controller.ActiveSceneShortName;
+                        isTrans = controller.IsTransparentScene;
+                    }
+                    BenchMode[] modes = isTable3Run ? ModesForTable3() : ModesForScene(isTrans);
+
+                    if (isTable3Run)
+                    {
+                        if (mat.HasProperty("_CAMERA_STATIC")) mat.SetFloat("_CAMERA_STATIC", 1f);
+                        if (mat.HasProperty("_MousePos")) mat.SetVector("_MousePos", new Vector4(1f, 0f, 0f, 0f));
+                        if (mat.HasProperty("_SHOW_TRANS_1")) mat.SetFloat("_SHOW_TRANS_1", 1f);
+                        if (mat.HasProperty("_SHOW_TRANS_2")) mat.SetFloat("_SHOW_TRANS_2", 1f);
+                        if (mat.HasProperty("_SHOW_TRANS_3")) mat.SetFloat("_SHOW_TRANS_3", 1f);
+                        if (mat.HasProperty("_TRANSPARENCY_K_MAX")) mat.SetInt("_TRANSPARENCY_K_MAX", 8);
+                    }
 
                     string sceneDir = Path.Combine(outDir, sceneShort);
                     if (saveScreenshots) Directory.CreateDirectory(sceneDir);
@@ -192,27 +254,34 @@ namespace shaders
                         Controller.SetModeKeyword(mat, m.keyword);
                         if (mat.HasProperty("_AA_FACTOR")) mat.SetInt("_AA_FACTOR", m.aaFactor);
 
-                        // First blit compiles/links shader variant; second probe measures pure GPU cost for safe batch sizing
+                        // First blit compiles the variant; second probe sizes batches using synchronized image time.
                         RunBlitBatchTimed(mat, rt, syncTex, 1);
                         double probeMs = RunBlitBatchTimed(mat, rt, syncTex, 1);
                         int batchSize = ChooseBatchSize(probeMs);
 
-                        for (int w = 0; w < warmupBatches; w++)
+                        int thisWarmupBatches = isTable3Run ? 2 : warmupBatches;
+                        int thisTimedBatches = isTable3Run ? 30 : timedBatches;
+                        for (int w = 0; w < thisWarmupBatches; w++)
                             RunBlitBatchTimed(mat, rt, syncTex, batchSize);
 
-                        double[] samples = new double[timedBatches];
+                        double[] samples = new double[thisTimedBatches];
                         double gpuSum = 0.0;
                         int gpuCount = 0;
 
-                        for (int b = 0; b < timedBatches; b++)
+                        for (int b = 0; b < thisTimedBatches; b++)
                         {
                             samples[b] = RunBlitBatchTimed(mat, rt, syncTex, batchSize);
 
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0.0)
+                            // FrameTimingManager reports presented frames, not this offscreen Blit.
+                            // Keep the Table 3 field unavailable rather than attributing an unrelated frame.
+                            if (!isTable3Run)
                             {
-                                gpuSum += timings[0].gpuFrameTime;
-                                gpuCount++;
+                                FrameTimingManager.CaptureFrameTimings();
+                                if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0.0)
+                                {
+                                    gpuSum += timings[0].gpuFrameTime;
+                                    gpuCount++;
+                                }
                             }
                         }
 
@@ -254,7 +323,7 @@ namespace shaders
                     }
 
                     // Compute PSNR/RMSE against SSAA 4x4 (last entry) for opaque variants
-                    if (captured.Count == modes.Length && captured.Count > 0)
+                    if (!isTable3Run && captured.Count == modes.Length && captured.Count > 0)
                     {
                         Color32[] refPx = captured[captured.Count - 1];
                         for (int i = 0; i < sceneRows.Count; i++)
@@ -269,29 +338,49 @@ namespace shaders
                     for (int i = 0; i < sceneRows.Count; i++)
                     {
                         allRows.Add(sceneRows[i]);
-                        if (sIdx == scenes.Length - 1 || !runAllScenes)
+                        if (isTable3Run || sIdx == scenes.Length - 1 || !runAllScenes)
                             lastResults.Add(sceneRows[i]);
                         Debug.Log($"[CTSS Clean Bench] {sceneRows[i].scene} | {sceneRows[i].method} | " +
                                   $"Mean={sceneRows[i].meanMs:F3} ms ({sceneRows[i].fps:F1} FPS, {sceneRows[i].relPct:F0}% of ST, batch={sceneRows[i].batchSize})");
                     }
                 }
 
-                WriteCsv(Path.Combine(outDir, "results.csv"), allRows);
-                statusMessage = abortRequested
-                    ? $"Aborted. Saved partial CSV in benchmarks/{Path.GetFileName(outDir)}"
-                    : $"Done! Saved to benchmarks/{Path.GetFileName(outDir)}";
+                if (isTable3Run && abortRequested)
+                {
+                    statusMessage = "Table 3 benchmark aborted; incomplete outputs were discarded.";
+                }
+                else
+                {
+                    WriteCsv(Path.Combine(outDir, "results.csv"), allRows);
+                    if (isTable3Run)
+                    {
+                        WriteTable3Outputs(outDir, allRows);
+                        table3OutputWritten = true;
+                        statusMessage = $"Table 3 benchmark complete. Outputs saved to benchmarks/{Path.GetFileName(outDir)}";
+                    }
+                    else
+                        statusMessage = $"Done! Saved to benchmarks/{Path.GetFileName(outDir)}";
+                }
             }
             finally
             {
                 if (rt != null) { rt.Release(); Destroy(rt); }
                 if (readTex != null) Destroy(readTex);
                 if (syncTex != null) Destroy(syncTex);
+                for (int i = 0; i < table3Materials.Count; i++)
+                    if (table3Materials[i] != null) Destroy(table3Materials[i]);
 
                 QualitySettings.vSyncCount = prevVSync;
                 Application.targetFrameRate = prevTargetFps;
-                controller.SwitchSceneByShader(origShader);
+                if (!isTable3Run) controller.SwitchSceneByShader(origShader);
+                if (isTable3Run && !table3OutputWritten && Directory.Exists(outDir))
+                {
+                    try { Directory.Delete(outDir, true); }
+                    catch (Exception cleanupError) { Debug.LogWarning("Could not remove incomplete Table 3 output: " + cleanupError.Message); }
+                }
                 isRunning = false;
                 abortRequested = false;
+                table3Only = false;
             }
         }
 
@@ -308,16 +397,22 @@ namespace shaders
         {
             RenderTexture prev = RenderTexture.active;
             Vector4 prevScreen = Shader.GetGlobalVector("_ScreenParams");
-            Shader.SetGlobalVector("_ScreenParams", new Vector4(rt.width, rt.height, 1f + 1f / rt.width, 1f + 1f / rt.height));
-            var sw = Stopwatch.StartNew();
-            for (int i = 0; i < batchSize; i++)
-                Graphics.Blit(Texture2D.whiteTexture, rt, mat, 0);
-            RenderTexture.active = rt;
-            GL.Flush();
-            syncTex.ReadPixels(new Rect(0, 0, 1, 1), 0, 0, false);
-            sw.Stop();
-            Shader.SetGlobalVector("_ScreenParams", prevScreen);
-            RenderTexture.active = prev;
+            Stopwatch sw = Stopwatch.StartNew();
+            try
+            {
+                Shader.SetGlobalVector("_ScreenParams", new Vector4(rt.width, rt.height, 1f + 1f / rt.width, 1f + 1f / rt.height));
+                for (int i = 0; i < batchSize; i++)
+                    Graphics.Blit(Texture2D.whiteTexture, rt, mat, 0);
+                RenderTexture.active = rt;
+                GL.Flush();
+                syncTex.ReadPixels(new Rect(0, 0, 1, 1), 0, 0, false);
+                sw.Stop();
+            }
+            finally
+            {
+                Shader.SetGlobalVector("_ScreenParams", prevScreen);
+                RenderTexture.active = prev;
+            }
             return sw.Elapsed.TotalMilliseconds / batchSize;
         }
 
@@ -385,6 +480,81 @@ namespace shaders
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
 
+        private static void WriteTable3Outputs(string outDir, List<BenchRow> rows)
+        {
+            var selected = new List<BenchRow>(4);
+            string[] sceneNames = { "transparency_row", "transparency_9layers" };
+            string[] methods = { "CTSS + SER (1spp)", "CTSS + Transp (1spp)" };
+            for (int s = 0; s < sceneNames.Length; s++)
+            for (int m = 0; m < methods.Length; m++)
+            {
+                BenchRow found = default(BenchRow);
+                bool hasRow = false;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i].scene == sceneNames[s] && rows[i].method == methods[m])
+                    {
+                        found = rows[i];
+                        hasRow = true;
+                        break;
+                    }
+                }
+                if (!hasRow)
+                    throw new InvalidDataException("Missing Table 3 benchmark row: " + sceneNames[s] + " / " + methods[m]);
+                selected.Add(found);
+            }
+
+            var csv = new StringBuilder();
+            csv.AppendLine("scene,variant,width,height,mean_ms,median_ms,p95_ms,fps,gpu_mgr_ms,rel_pct_vs_ctss_ser,graphics_api,batch_size,timed_batches");
+            var tex = new StringBuilder();
+            for (int s = 0; s < sceneNames.Length; s++)
+            {
+                BenchRow reference = selected[s * 2];
+                if (reference.meanMs <= 0.0)
+                    throw new InvalidDataException("Invalid CTSS + SER reference time for " + sceneNames[s]);
+                for (int m = 0; m < methods.Length; m++)
+                {
+                    BenchRow r = selected[s * 2 + m];
+                    double relative = 100.0 * r.meanMs / reference.meanMs;
+                    string variant = m == 0 ? "CTSS + SER" : "CTSS + SER + Transp.";
+                    csv.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "{0},\"{1}\",{2},{3},{4:F4},{5:F4},{6:F4},{7:F2},{8},{9:F1},{10},{11},30",
+                        r.scene, variant, r.width, r.height, r.meanMs, r.medianMs, r.p95Ms, r.fps,
+                        r.gpuMgrMs >= 0.0 ? r.gpuMgrMs.ToString("F4", CultureInfo.InvariantCulture) : "",
+                        relative, r.graphicsApi, r.batchSize));
+
+                    string latexScene = s == 0 ? @"\texttt{transparency\_row}" : @"\texttt{transparency\_9layers}";
+                    string gpu = r.gpuMgrMs >= 0.0 ? LatexNumber(r.gpuMgrMs, 2) : "--";
+                    tex.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "{0} & {1} & {2} & {3} & {4} & {5} & {6} & {7} \\\\",
+                        latexScene, variant, LatexNumber(r.meanMs, 2), LatexNumber(r.medianMs, 2),
+                        LatexNumber(r.p95Ms, 2), LatexNumber(r.fps, 2), gpu, LatexNumber(relative, 1)));
+                }
+            }
+            File.WriteAllText(Path.Combine(outDir, "table3_summary.csv"), csv.ToString(), Encoding.UTF8);
+            File.WriteAllText(Path.Combine(outDir, "table3_rows.tex"), tex.ToString(), Encoding.UTF8);
+            string environment = "Unity version: " + Application.unityVersion + "\n" +
+                "Operating system: " + SystemInfo.operatingSystem + "\n" +
+                "CPU: " + SystemInfo.processorType + " (" + SystemInfo.processorCount + " logical cores)\n" +
+                "GPU: " + SystemInfo.graphicsDeviceName + "\n" +
+                "Graphics memory (MB): " + SystemInfo.graphicsMemorySize + "\n" +
+                "Graphics API: " + SystemInfo.graphicsDeviceType + "\n" +
+                "Resolution: 1280x720\nScenes: transparency_row, transparency_9layers\n" +
+                "Modes: CTSS + SER; CTSS + SER + transparency\nWarmup batches: 2\nTimed batches per mode and scene: 30\n" +
+                "Batch size: selected adaptively; each sample is normalized per image\n" +
+                "Camera: static; _MousePos=(1,0,0,0); transparent layers enabled\n" +
+                "K_max: 8 for the nine-layer scene; scene material defaults otherwise retained\n" +
+                "Timing: Stopwatch around offscreen Graphics.Blit, GL.Flush and 1x1 Texture2D.ReadPixels; includes synchronization and readback, not pure GPU time or real application FPS\n" +
+                "FrameTimingManager: omitted for this offscreen benchmark because it reports presented frames and cannot be attributed to the manual Blit; table field is --\n" +
+                "Relative percentage: per-scene mean time divided by CTSS + SER mean time, multiplied by 100\n";
+            File.WriteAllText(Path.Combine(outDir, "environment.txt"), environment, Encoding.UTF8);
+        }
+
+        private static string LatexNumber(double value, int decimals)
+        {
+            return value.ToString("F" + decimals, CultureInfo.InvariantCulture).Replace(".", "{,}");
+        }
+
         void OnGUI()
         {
             if (!panelOpen && !isRunning) return;
@@ -419,6 +589,7 @@ namespace shaders
 
             if (!isRunning)
             {
+                if (GUILayout.Button("<b>Run Table 3 Benchmark (Row + 9 Layers, 720p)</b>")) StartTable3Benchmark();
                 if (GUILayout.Button("<b>Run Isolated GPU Benchmark (VSync OFF)</b>")) StartBenchmark();
             }
             else
