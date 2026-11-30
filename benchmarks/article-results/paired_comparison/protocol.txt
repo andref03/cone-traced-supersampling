@@ -1,0 +1,12 @@
+Purpose: paired CTSS + SER baseline versus transparent-mode timings for the three-layer and nine-layer scenes reported in artigo.tex.
+Entry point: CTSSCliBenchmark.RunAll720p (Assets/Editor/CTSSCliBenchmark.cs).
+Execution: Unity 2022.3.62f3 Editor in batch mode, on the environment recorded in environment.txt.
+Scenes: transparency_row and transparency_9layers (the command also records the other scenes/modes in results.csv).
+Camera: static; _MousePos=(1,0,0,0); transparent layers enabled.
+Resolution: 1280x720.
+Warm-up: two batches per mode, after shader compilation and a timing probe.
+Timed work: eight batches per mode; each batch renders the selected adaptive batch size and reports milliseconds per image.
+Batch sizes in the reported pairs: transparency_row CTSS + SER = 5, transparency_row transparency = 5; transparency_9layers CTSS + SER = 2, transparency_9layers transparency = 1.
+Timing: Stopwatch around offscreen Graphics.Blit, GL.Flush and 1x1 Texture2D.ReadPixels. This includes synchronization/readback and is not pure GPU time or application FPS.
+K_max: transparency_9layers used the shader/material default, 16.
+Run order: one execution, same mode order within each scene; no independent repeated runs.

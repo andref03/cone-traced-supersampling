@@ -1,0 +1,14 @@
+﻿Unity version: 2022.3.62f3
+Operating system: Linux 7.0 Ubuntu 26.04 64bit
+CPU: 12th Gen Intel(R) Core(TM) i5-1235U
+Logical CPU cores: 12
+GPU: Mesa Intel(R) Graphics (ADL GT2)
+Graphics memory (MB): 512
+Graphics API: OpenGLCore
+Resolution: 1280x720
+Repetitions per K_max: 5
+Timed batches per repetition: 30
+Batch size: 1 render + 1x1 pixel readback
+Mode: _CTSS_MODE_TRANSP (CTSS + SER + transparency); AA_FACTOR=1; static camera; base K=8; K_max=4,8,16
+Camera input: _MousePos=(1,0,0,0), identical in all conditions
+Synchronization/measurement: Stopwatch around Graphics.Blit + GL.Flush + 1x1 Texture2D.ReadPixels. Includes GPU synchronization and pixel transfer/readback; this is not pure GPU time or real application FPS. FPS column is the reciprocal of mean synchronized batch time.

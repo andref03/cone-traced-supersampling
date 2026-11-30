@@ -1,0 +1,7 @@
+Unity version: 2022.3.62f3
+Operating system: Linux 7.0 Ubuntu 26.04 64bit
+CPU: 12th Gen Intel(R) Core(TM) i5-1235U (12 logical cores)
+GPU: Mesa Intel(R) Graphics (ADL GT2)
+Graphics memory reported by Unity: 512 MB
+Graphics API: OpenGLCore
+Resolution: 1280x720

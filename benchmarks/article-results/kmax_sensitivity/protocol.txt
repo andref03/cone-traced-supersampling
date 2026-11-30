@@ -1,0 +1,9 @@
+Purpose: compare K_max = 4, 8 and 16 for the nine-layer transparency scene, with full 1280x720 RGB captures and an 8x8 diagnostic pixel grid.
+Entry point: CTSSKMaxSensitivityBenchmark.Run (Assets/Editor/CTSSKMaxSensitivityBenchmark.cs).
+Example command: unity run . --editor-version 2022.3.62f3 -- -executeMethod CTSSKMaxSensitivityBenchmark.Run
+Scene/mode: transparency_9layers; CTSS + SER + transparency; base K = 8; static camera; _MousePos=(1,0,0,0).
+Protocol: five repetitions; K_max order rotated per repetition; one compile render and three warm-up renders per condition; 30 timed batches of one image per condition.
+Timing: Stopwatch around Graphics.Blit, GL.Flush and 1x1 Texture2D.ReadPixels. Includes synchronization/readback; not pure GPU time or application FPS.
+Quality comparison: RGB channels from 8-bit captures; K_max=16 is a comparative reference, not optical ground truth.
+Sampling: one 8x8 grid of pixel centers, recording K_active, sample count, ray steps, occupied slots, slot capacity and background weight.
+Environment: see environment.txt.
