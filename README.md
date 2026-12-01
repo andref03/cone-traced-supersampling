@@ -57,8 +57,6 @@ No pixel exibido pelo inspetor, a captura registra `K=16`, sete amostras, ocupa�
 
 O painel da acumulação do diagrama é ilustrativo; não representa literalmente os cinco planos de bits nem os contadores em execução.
 
-As imagens são arquivos em [`Assets/images`](Assets/images). Não há neste README resultados de tempo de quadro ou FPS: para reportar desempenho, execute o benchmark e registre o CSV, a máquina, o driver e a API gráfica utilizados.
-
 ## Requisitos
 
 - **Unity 2022.3.62f3**, conforme `ProjectSettings/ProjectVersion.txt`.
@@ -69,7 +67,7 @@ As imagens são arquivos em [`Assets/images`](Assets/images). Não há neste REA
 
 1. Clone ou baixe este repositório.
 2. Abra o **Unity Hub** e escolha **Add project from disk**.
-3. Selecione a pasta raiz deste repositório, que contém `Assets`, `Packages` e `ProjectSettings`.
+3. Selecione a pasta raiz deste repositório.
 4. Abra com Unity **2022.3.62f3** e aguarde a importação dos assets e shaders.
 5. No painel **Project**, abra uma cena em `Assets/Scenes`. Para começar, use `CTSS_transparency.unity`; outras cenas incluem `CTSS_transparency_layers.unity`, `CTSS_transparency_row.unity` e `CTSS_transparency_9layers.unity`.
 6. Pressione **Play**. O HUD permite alternar modos, cenas e parâmetros interativos.
@@ -106,6 +104,11 @@ No Editor, também está disponível o menu **CTSS → Run Headless 720p Benchma
 - `Assets/images/`: diagramas e capturas ilustrativas.
 - `artigo.tex` e `referencias.bib`: manuscrito acadêmico relacionado ao projeto.
 
+## Uso de ferramentas de IA
+
+Foram utilizados Gemini 4 e Luna 6 como ferramentas de apoio ao longo do projeto. Eles auxiliaram na compreensão do artigo original, com exemplos e imagens ilustrativas; na implementação, com a geração de cenas complexas e benchmarks; e na produção do artigo em LaTeX, especialmente na melhoria da escrita, elaboração de fórmulas, imagens e tabelas.
+
+As ferramentas também foram usadas para compreender implementações realizadas e gerar pseudocódigos que facilitassem a abstração das etapas e dos algoritmos.
 
 ## Referência Base
 
