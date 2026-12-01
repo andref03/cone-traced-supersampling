@@ -53,9 +53,6 @@ crashlytics-build.properties
 !/benchmarks/article-results/kmax_sensitivity/timings.csv
 !/benchmarks/article-results/kmax_sensitivity/quality_vs_kmax16.csv
 !/benchmarks/article-results/kmax_sensitivity/sampled_pixels.csv
-!/benchmarks/article-results/kmax_sensitivity/capture_kmax4.png
-!/benchmarks/article-results/kmax_sensitivity/capture_kmax8.png
-!/benchmarks/article-results/kmax_sensitivity/capture_kmax16.png
 /benchmarks/article-results/paired_comparison/*
 !/benchmarks/article-results/paired_comparison/environment.txt
 !/benchmarks/article-results/paired_comparison/protocol.txt
