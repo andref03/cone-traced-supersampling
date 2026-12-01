@@ -1,0 +1,594 @@
+\documentclass[9pt,a4paper,twocolumn]{extarticle}
+
+\usepackage[utf8]{inputenc}
+\usepackage{csquotes}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+\usepackage{newtxtext,newtxmath}
+
+\usepackage[a4paper,textwidth=177mm,textheight=245mm,centering]{geometry}
+\setlength{\columnsep}{8mm}
+\setlength{\columnseprule}{0pt}
+\setlength{\parindent}{1em}
+\setlength{\parskip}{0pt}
+\linespread{0.97}
+\pagestyle{empty}
+
+\usepackage{titlesec}
+\titleformat{\section}
+  {\normalfont\bfseries\fontsize{10.5}{11.5}\selectfont}
+  {\thesection}{0.5em}{}
+\titleformat{\subsection}
+  {\normalfont\bfseries\fontsize{9.5}{10.5}\selectfont}
+  {\thesubsection}{0.45em}{}
+\titlespacing*{\section}{0pt}{7pt plus 2pt minus 1pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt plus 1pt minus 1pt}{2pt}
+
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\setlist[itemize]{leftmargin=1.25em,itemsep=0pt,topsep=2pt,parsep=0pt}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=0pt,topsep=2pt,parsep=0pt}
+
+\usepackage[font=small,labelfont=bf]{caption}
+\captionsetup{skip=3pt}
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+
+\usepackage[backend=bibtex,style=authoryear,maxcitenames=2,maxbibnames=20]{biblatex}
+\addbibresource{referencias.bib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\usepackage{xcolor}
+\usepackage{listings}
+\definecolor{codegray}{gray}{0.45}
+\definecolor{codegreen}{rgb}{0.0,0.40,0.0}
+\definecolor{codeblue}{rgb}{0.10,0.20,0.65}
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{codeblue}\bfseries,
+  commentstyle=\color{codegreen},
+  numberstyle=\tiny\color{codegray},
+  numbers=left,
+  numbersep=4pt,
+  frame=single,
+  aboveskip=4pt,
+  belowskip=4pt,
+  breaklines=true,
+  showstringspaces=false,
+  columns=fullflexible
+}
+
+\begin{document}
+
+\twocolumn[
+\begin{center}
+  {\sffamily\bfseries\fontsize{14}{16}\selectfont
+   Cone-Traced Supersampling com Suporte à Transparência Multi-Camada via $K$-Bitmasks\par}
+  \vspace{5pt}
+  {\fontsize{9.5}{11}\selectfont
+   André Felipe de Oliveira Lopes \quad Rafael José Braga Coelho
+   \par}
+  \vspace{2pt}
+  {\fontsize{8.5}{10}\selectfont
+   Instituto Federal do Norte de Minas Gerais -- IFNMG, Campus Montes Claros\par
+   \texttt{afdol@aluno.ifnmg.edu.br, rjbc@aluno.ifnmg.edu.br}\par}
+\end{center}
+\vspace{3pt}
+
+\begin{minipage}{0.94\textwidth}
+\fontsize{8.5}{9.5}\selectfont
+\noindent\textbf{Resumo.}
+A renderização interativa de Campos de Distância com Sinal (SDFs) por \textit{sphere tracing} sofre de serrilhamento geométrico em silhuetas e arestas. O \textit{Cone-Traced Supersampling} (CTSS) estima cobertura subpixel por máscaras de bits, mas sua formulação original encerra a marcha quando a oclusão cônica atinge o limite de parada, sem acumular superfícies transparentes posteriores; os próprios autores indicam $K$ máscaras de bits como caminho para suportar transparência. Este trabalho implementa e avalia preliminarmente essa extensão para cenas SDF com múltiplas camadas semitransparentes. A travessia registra as camadas transparentes já atingidas e as omite das consultas seguintes, enquanto a composição acumula ocupação por subpixel em níveis discretos, determinados adaptativamente e limitados por um teto $K_{\max}$. A avaliação, feita com \textit{shaders} HLSL/Cg no Unity em cenas sintéticas de três e nove camadas, combina inspeção visual, medição de custo de renderização, um ensaio de sensibilidade ao teto $K_{\max}$ e uma análise do erro de quantização da regra de composição. Os resultados indicam que a extensão mantém visíveis as camadas sucessivas e a geometria de fundo, a um custo adicional de renderização que depende da cena, e que a quantização discreta introduz desvios nos pesos das camadas e pode saturar precocemente quando $K$ é menor que o número de camadas empilhadas. A composição é uma aproximação e não modela refração.
+
+\vspace{3pt}
+\noindent\textbf{Palavras-chave:} Campos de Distância com Sinal; Cone-Traced Supersampling; Transparência Multi-Camada; Antisserrilhamento; Renderização de SDFs.
+\end{minipage}
+
+\vspace{6pt}
+
+\begin{minipage}{0.94\textwidth}
+\fontsize{8.5}{9.5}\selectfont
+\noindent\textbf{Abstract.}
+Interactive rendering of Signed Distance Fields (SDFs) with sphere tracing can produce aliasing along silhouettes and edges. Cone-Traced Supersampling (CTSS) estimates subpixel coverage using bitmasks, but its original formulation terminates when cone occlusion reaches its stopping threshold and does not accumulate subsequent transparent surfaces; the original authors themselves point to $K$ bitmasks as a path to transparency. This work implements and preliminarily evaluates that extension for SDF scenes with multiple semitransparent layers. The traversal records transparent layers already encountered and excludes them from subsequent SDF queries, while composition accumulates per-subpixel occupancy in discrete levels chosen adaptively and bounded by a ceiling $K_{\max}$. Using HLSL/Cg shaders in Unity on synthetic scenes with three and nine layers, the evaluation combines visual inspection, rendering-cost measurements, a sensitivity study of the ceiling $K_{\max}$, and an analysis of the quantization error of the composition rule. Results indicate that the extension keeps successive layers and the background geometry visible, at an additional rendering cost that depends on the scene, and that discrete quantization introduces deviations in layer weights and can saturate early when $K$ is smaller than the number of stacked layers. The composition is an approximation and does not model refraction.
+
+\vspace{3pt}
+\noindent\textbf{Keywords:} Signed Distance Fields; Cone-Traced Supersampling; Multi-Layer Transparency; Anti-Aliasing; SDF Rendering.
+\end{minipage}
+\vspace{8pt}
+]
+
+
+\section{Introdução}
+
+Campos de Distância com Sinal (\textit{Signed Distance Fields} -- SDFs) representam superfícies por funções que informam a distância assinada entre um ponto e a geometria. Essa representação permite descrever objetos e operações geométricas de forma procedural. Uma técnica comum para renderizar SDFs é o \textit{sphere tracing}, que avança cada raio segundo a distância indicada pela função. Como o método convencional amostra a cena por raios pontuais, silhuetas e contornos podem apresentar serrilhamento.
+
+O \textit{Cone-Traced Supersampling} (CTSS) reduz esse problema ao aproximar o campo de visão de cada pixel por um cone e estimar a cobertura subpixel da geometria. Sua máscara de cobertura e a reconstrução de bordas proposta junto ao método permitem suavizar silhuetas sem recorrer a uma grade densa de raios independentes \parencite{artigoBase}. A formulação original, contudo, considera superfícies opacas: quando a cobertura é classificada como completa, a marcha termina sem incluir as superfícies que estariam atrás do primeiro objeto. Isso torna difícil aplicar o CTSS a cenas com vidro ou outras superfícies semitransparentes.
+
+Os próprios autores do CTSS indicam essa direção como trabalho futuro: como a marcha pode continuar após uma interseção, o método poderia acumular visibilidade não binária usando $K$ máscaras de bits para codificar $K$ níveis de transparência \parencite{artigoBase}. O presente trabalho é uma implementação e uma avaliação preliminar dessa ideia, com decisões próprias de projeto (descarte seletivo de camadas, níveis adaptativos por pixel e acumulação com transbordamento), descritas nas Seções~3 e~4.
+
+Este trabalho investiga a seguinte questão: \textit{como estender a travessia cônica e a estimativa de cobertura do CTSS para representar múltiplas camadas semitransparentes e revelar a geometria posterior, preservando a suavização de bordas?} A abordagem continua a marcha após encontrar uma camada transparente, exclui as camadas já atingidas das consultas geométricas seguintes e acumula a cobertura em níveis discretos. Não se pretende modelar refração nem afirmar uma solução óptica fisicamente completa.
+
+As contribuições são: (1) a descrição de uma estratégia de travessia por descarte seletivo das camadas já encontradas; (2) a composição de cobertura subpixel fracionária em níveis discretos, com transbordamento entre níveis; e (3) uma avaliação preliminar, visual e de custo, com uma análise do erro de quantização da regra de composição. A comparação mantém iguais cena, câmera, resolução e parâmetros de material, de modo que as diferenças observadas possam ser atribuídas com maior segurança à modificação avaliada (com a ressalva registrada na Seção~\ref{sec:limitacoes}).
+
+
+\section{Trabalho de Referência e Trabalhos Relacionados}
+
+\subsection{Campos de Distância com Sinal e Sphere Tracing}
+Uma SDF representa uma superfície como o conjunto de pontos em que uma função de distância assinada $f(\mathbf{p})$ é zero. No \textit{sphere tracing}, um raio de origem $\mathbf{o}$ e direção unitária $\mathbf{d}$ avança usando o valor da função no ponto atual:
+\begin{equation}
+    \mathbf{p}(t)=\mathbf{o}+t\mathbf{d},
+    \qquad
+    t_{n+1}=t_n+f(\mathbf{p}(t_n)).
+    \label{eq:sphere_tracing}
+\end{equation}
+Sob a hipótese de uma SDF exata ou conservadora, esse avanço evita atravessar a superfície mais próxima; a distância assinada funciona como limite inferior para a distância até a geometria. Essa propriedade é a base de segurança do método de Hart \parencite{hart1996sphere}. Entretanto, um raio pontual não estima a área do pixel coberta por uma silhueta; por isso, contornos podem apresentar \textit{aliasing}. O CTSS, por sua vez, supõe que $f$ seja uma SDF verdadeira: funções que apenas subestimam a distância produzem antisserrilhamento inconsistente \parencite{artigoBase}.
+
+\subsection{Cone-Traced Supersampling (CTSS) e SER}
+O CTSS, proposto por \textcite{artigoBase}, representa o \textit{footprint} de um pixel por um cone de raio crescente, uma ideia relacionada ao uso de cones para representar feixes de raios \parencite{amanatides1984cones}:
+\begin{equation}
+    r(t)=t\tan\theta,
+    \label{eq:cone_radius}
+\end{equation}
+em que $\theta$ é determinado pela projeção da câmera e pelo tamanho do pixel. A cobertura parcial do cone é aproximada por uma máscara de 32 bits, organizada em 32 posições subpixel derivadas de uma grade 6$\times$6 com os quatro cantos removidos, em variação da máscara de visibilidade de \textcite{heitz2012svo} inspirada no A-buffer \parencite{carpenter1984abuffer}. Ao combinar amostras, bits já contabilizados são excluídos, de modo que cada região coberta contribua uma única vez para a estimativa de visibilidade. A inclinação da normal projetada no plano da imagem determina, em cada uma das seis linhas da máscara, a fração visível de posições; as duas linhas de borda contêm quatro posições e as quatro linhas centrais contêm seis, totalizando 32. O método também apresenta a SER, que usa informação local da superfície para reconstruir arestas que a marcha cônica pode não resolver \parencite{artigoBase}.
+
+Uma diferença central entre essa abordagem e a superamostragem uniforme está na distribuição do trabalho. Na SSAA, cada pixel recebe uma quantidade predefinida de raios; no CTSS, a marcha coleta posições ao longo do raio central e acompanha a visibilidade subpixel em uma máscara. A coleta é, portanto, dependente da geometria encontrada e da cobertura acumulada. O artigo original relata que cenas típicas podem produzir de um a oito grupos de impacto por pixel e avalia limites máximos de amostras de 4, 8 e 16, observando pouca diferença de desempenho em sua estratégia adaptativa. Esses valores descrevem a avaliação dos autores, não uma garantia para outras implementações ou dispositivos \parencite{artigoBase}.
+
+A SER complementa essa estratégia porque a cobertura cônica identifica principalmente descontinuidades de profundidade nas silhuetas. Para detectar uma aresta interna, o método compara normais calculadas em escalas distintas: diferenças locais indicam uma configuração geométrica que pode conter uma segunda superfície dentro do \textit{footprint} do pixel. A reconstrução estima a posição e a orientação dessa superfície secundária e adiciona sua contribuição à agregação de visibilidade. Assim, CTSS e SER abordam casos geométricos relacionados, mas distintos; manter a SER habilitada nas condições deste trabalho controla essa parte do pipeline enquanto se avalia a extensão para transparência \parencite{artigoBase}.
+
+O trabalho de referência ressalta limites de escopo: o CTSS é voltado a descontinuidades geométricas, e não substitui a filtragem de texturas, sombras ou reflexos. A qualidade e o custo dependem do limiar de interseção, do passo mínimo da marcha, da cobertura do cone e do número de amostras coletadas. Como o raio do cone cresce com a profundidade, o CTSS limita inferiormente o passo para continuar detectando interseções parciais; os autores relatam como compromisso um passo mínimo da ordem de metade do raio local do cone, sem excedê-lo, e observam que a SER pode falhar em configurações locais ambíguas, tanto na detecção de arestas quanto na determinação do lado secundário \parencite{artigoBase}. Assim, a contribuição investigada aqui é o tratamento de camadas transparentes sobre a cobertura fornecida pelo pipeline, e não uma nova avaliação da precisão geométrica do CTSS ou da SER. A regra de composição de camadas apresentada nas próximas seções não faz parte da formulação original.
+
+Na implementação avaliada, a oclusão cônica de uma consulta com distância assinada $d$ e raio local $r$ é estimada por $\omega=(1-d/r)/2$, expressão derivada de \textcite{ban2019area} e adotada pelo CTSS. Os estados de \textit{hit} suave, \textit{hit} rígido e parada completa usam limiares distintos; no modo CTSS completo, a parada corresponde a $\omega>1-\varepsilon$, com $\varepsilon=0{,}01$. O avanço subsequente é limitado inferiormente por metade do raio do cone e também considera a distância SDF: $\Delta t=\max(d,0{,}5r)$ para os multiplicadores configurados. Portanto, o fator $0{,}5$ não é um salto de travessia entre objetos: é o piso adaptativo de passo herdado do CTSS, enquanto a extensão transparente não acrescenta deslocamento espacial fixo.
+
+\subsection{Representações para transparência e escopo da proposta}
+Métodos de transparência de ordem independente (OIT) podem armazenar fragmentos por pixel e resolvê-los posteriormente; o A-buffer é uma referência clássica dessa família \parencite{carpenter1984abuffer}. Essa estratégia conserva uma lista de fragmentos com profundidade, mas demanda armazenamento proporcional ao número de fragmentos. Outras abordagens aproximam a transparência com memória limitada: a transparência estocástica usa máscaras de cobertura por amostra para aproximar a composição sem ordenação \parencite{enderton2010stochastic}, e a OIT por mistura ponderada substitui a composição ordenada por uma média ponderada independente da ordem \parencite{mcguire2013wboit}. Esses métodos operam sobre fragmentos rasterizados de malhas; no caso de SDFs, a própria marcha fornece as camadas já em ordem de profundidade.
+
+A extensão aqui estudada mantém essa ordem e usa estado limitado por pixel: uma máscara de camadas visitadas e cinco planos binários para representar a ocupação de 32 posições subpixel. Isso reduz a necessidade de listas dinâmicas, mas limita a resolução da transmitância e não constitui uma implementação geral de OIT.
+
+O descarte seletivo também é diferente de atravessar a superfície por um deslocamento predeterminado. Ao atingir o limite de oclusão completa numa camada transparente ainda não registrada, a implementação marca seu identificador em uma máscara de 32 bits, limpa os estados de \textit{hit} parcial e repete a consulta na profundidade corrente. A função de distância exclui somente as camadas marcadas; as superfícies transparentes ainda não visitadas e toda a geometria opaca continuam elegíveis. Essa regra conserva a orientação da travessia pela SDF restante e evita associar a espessura de um objeto a um fator fixo do raio do cone.
+
+Na formulação original, a terminação por cobertura completa corresponde ao caso opaco. Para tratar camadas semitransparentes, é necessário continuar a travessia e acumular suas contribuições sem contabilizar repetidamente os mesmos subpixels. A Figura~\ref{fig:proposta_pipeline} resume conceitualmente a travessia por descarte seletivo de camadas e a composição em níveis discretos.
+
+
+\section{Proposta}
+
+A proposta consiste em estender o CTSS para suportar superfícies semitransparentes sobrepostas em múltiplas camadas. Enquanto a \textit{baseline} \parencite{artigoBase} assume que qualquer impacto total encerra a marcha e que a visibilidade é binária, a abordagem reestrutura o pipeline em duas frentes: (i) marcha continuada em SDFs com descarte seletivo de camadas já transpostas; e (ii) acumulação não binária de visibilidade baseada em $K$-bitmasks.
+
+\subsection{Visão Geral da Arquitetura}
+A Figura~\ref{fig:proposta_pipeline} resume a travessia por duas superfícies transparentes até uma superfície opaca e ilustra, de forma esquemática, a associação de contribuições às 32 posições subpixel. Na travessia, cada camada transparente atingida é registrada e omitida das consultas SDF posteriores; as demais geometrias, inclusive as opacas, permanecem ativas. Na composição, a cobertura é acumulada por subpixel em níveis discretos, e a capacidade que resta livre contribui para o fundo.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{travessia_skipmask_matriz.jpeg}
+  \caption{Esquema conceitual da extensão. (a) O traçado parte da câmera, encontra duas superfícies transparentes em sequência e continua até a superfície opaca; as camadas transparentes já atingidas são omitidas das consultas seguintes, sem salto espacial fixo. (b) As 32 colunas representam posições subpixel, e as cores/valores ilustram contribuições associadas às superfícies.}
+  \label{fig:proposta_pipeline}
+\end{figure}
+
+\subsection{Marcha Cônica com Descarte Dinâmico de Camadas}
+No CTSS opaco, a marcha termina quando a oclusão cônica atinge o limiar de parada. Na extensão, ao atingir uma camada transparente, o algoritmo marca o bit associado àquela camada e continua a marcha. A consulta SDF seguinte é feita na profundidade corrente, sem considerar as camadas já marcadas. Seja $\mathcal{H}$ o conjunto de camadas transparentes já atingidas; a função consultada é
+\begin{equation}
+    f_{\text{ativo}}(\mathbf{p}) = \min \left\{ f_{\text{opaco}}(\mathbf{p}), \; \min_{i \notin \mathcal{H}} f_{\text{trans}, i}(\mathbf{p}) \right\},
+    \label{eq:query_sdf}
+\end{equation}
+em que as superfícies opacas permanecem na consulta e somente as camadas transparentes já atingidas são omitidas. A distância retornada pelas geometrias restantes guia os próximos passos; a travessia não usa salto fixo nem deslocamento mínimo para ultrapassar a espessura do objeto.
+
+\subsection{Acumulação Não Binária via K-Bitmasks}
+Seja $m_j$ o contador de ocupação do subpixel $j$, com $0\leq m_j\leq K_{\mathrm{ativo}}$. Para um subpixel coberto por uma amostra semitransparente de opacidade $\alpha$, o contador avança segundo a capacidade ainda livre:
+\begin{equation}
+\begin{aligned}
+ \Delta m_j &= \operatorname{clamp}\!\bigl(\operatorname{round}(\alpha(K_{\mathrm{ativo}}-m_j)), \\
+ &\qquad\qquad\qquad 1,\; K_{\mathrm{ativo}}-m_j\bigr), \\
+ m'_j &= m_j + \Delta m_j.
+\end{aligned}
+\label{eq:dynamic_occupancy}
+\end{equation}
+A capacidade livre $(K_{\mathrm{ativo}}-m_j)/K_{\mathrm{ativo}}$ faz o papel da transmitância acumulada $T$ do subpixel; assim, $\operatorname{round}(\alpha(K_{\mathrm{ativo}}-m_j))/K_{\mathrm{ativo}}$ aproxima, em níveis discretos, a contribuição $\alpha T$ da composição ``\textit{over}'' frente-para-trás. O incremento mínimo preserva uma contribuição positiva após a quantização (e, por isso, superestima camadas muito transparentes, como discutido na Seção~\ref{sec:quantizacao}); o limite superior evita ultrapassar $K_{\mathrm{ativo}}$. Uma superfície opaca leva os subpixels ainda disponíveis à saturação.
+
+Esse comportamento preserva o princípio de transbordamento (\textit{spillover}) nas bordas entre camadas. Em um pixel parcialmente ocluído --- por exemplo, quando uma superfície frontal ocupa oito subpixels ($m_j > 0$) enquanto os 24 restantes permanecem livres ($m_j = 0$) e uma segunda superfície cobre todo o cone ---, a alocação inicial por fatias inteiras sem \textit{spillover} encerrava a inserção após preencher apenas a primeira fatia disponível, descartando os subpixels que deveriam transbordar para as fatias seguintes e gerando estrias periódicas. Na formulação atual, cada subpixel coberto e ainda não saturado ($m_j < K_{\mathrm{ativo}}$) é mantido na máscara ativa e avançado a partir do seu nível corrente $m_j$, garantindo que nenhuma fração válida da cobertura seja perdida. A tabela da Figura~\ref{fig:proposta_pipeline} é uma ilustração didática desse mapeamento, não o layout direto dos registros do \textit{shader}. Os limites $K_{\max}$ configurados nos \textit{shaders} (Tabela~\ref{tab:cenas_parametros}) são a parametrização inicial; a Seção~\ref{sec:kmax_sensibilidade} avalia a sensibilidade desse teto na cena de nove camadas.
+
+O nível usado não é fixo globalmente. Para amostras ordenadas da frente para trás, a transmitância antes da amostra $s$ é $T_s=\prod_{q<s}(1-\alpha_q)$ e sua contribuição é $p_s=\alpha_sT_s$. A implementação identifica a menor contribuição positiva acima de $0{,}001$, incluindo a transmitância residual do fundo quando não há uma amostra opaca, e calcula:
+\begin{equation}
+K_{\mathrm{ativo}} =
+\operatorname{clamp}\!\left(
+\left\lceil
+\frac{1}{\max(p_{\min},1/K_{\max})}-10^{-5}
+\right\rceil,\;2,\;K_{\max}\right).
+\label{eq:active_k}
+\end{equation}
+O limite $1/K_{\max}$ impede que a estimativa exceda a capacidade configurada; o pequeno termo $10^{-5}$ evita que erros de ponto flutuante arredondem para cima um valor que deveria ser inteiro. Se o pixel não contém amostras, a implementação usa o parâmetro-base $K$ limitado por $K_{\max}$; quando há amostras, a estimativa acima substitui esse valor inicial. Assim, $K_{\mathrm{ativo}}$ é adaptativo por pixel, enquanto $K_{\max}$ limita o armazenamento e o trabalho possíveis.
+
+Por exemplo, com $K_{\mathrm{ativo}}=8$, uma primeira camada de opacidade $0{,}30$ que cobre oito posições acrescenta duas unidades em cada uma delas: $\operatorname{round}(0{,}30\cdot8)=2$. Se a segunda camada, também com opacidade $0{,}30$, cobre as 32 posições, nas oito já ocupadas o incremento é $\operatorname{round}(0{,}30\cdot6)=2$; nas outras 24 é $\operatorname{round}(0{,}30\cdot8)=2$. Portanto, a segunda camada contribui nas 32 posições, embora parte delas já tivesse recebido cobertura. Uma amostra opaca posterior preenche as unidades restantes, levando o peso do fundo a zero. Esse exemplo explicita por que o nível atual de cada posição, e não apenas o número da fatia inicial, é necessário para evitar a perda parcial que produzia estrias.
+
+Os registros são implementados com cinco planos de bits, suficientes para codificar contadores de 0 a 31 por posição, e uma máscara adicional de posições saturadas. Para $K_{\mathrm{ativo}}\leq16$, a composição transparente atualiza os contadores em registradores escalares e termina o laço assim que não há posições pendentes; amostras opacas usam um caminho direto que leva as posições cobertas à saturação. Não há uma lista de fragmentos por pixel nem um vetor temporário por posição subpixel.
+
+\subsection{Ponderação e Composição de Amostras}
+O peso $w_i$ de cada amostra é proporcional ao número total de unidades de ocupação que ela acrescenta nos subpixels:
+\begin{equation}
+    w_i = \frac{B_i}{32K_{\mathrm{ativo}}},
+    \label{eq:sample_weight}
+\end{equation}
+em que $B_i$ é a soma dos incrementos nos subpixels cobertos pela amostra. O peso do fundo corresponde à capacidade de ocupação que restou livre. As contribuições de cor são então normalizadas pela soma dos pesos. Essa composição é uma aproximação discreta da cobertura/transmitância e não modela refração.
+
+A cor final $\mathbf{C}$ do pixel é obtida por uma média ponderada entre todas as amostras colhidas e o fundo:
+\begin{equation}
+    \mathbf{C} = \frac{\sum_{i=1}^{N} w_i \mathbf{C}_i + w_{\text{bg}} \mathbf{C}_{\text{bg}}}{\sum_{i=1}^{N} w_i + w_{\text{bg}}},
+    \label{eq:color_composite}
+\end{equation}
+em que $w_{\text{bg}}$ representa a fração de bits remanescentes desocupados ao término do traçado, garantindo a mistura natural com o céu ou com a iluminação de fundo.
+
+
+\section{Implementação}
+
+A implementação parte do código do CTSS com SER de \textcite{artigoBase}, disponibilizado como demonstração interativa \parencite{chubarau2023shadertoy}, e foi desenvolvida no Unity 2022.3.62f3. A renderização é realizada por \textit{fragment shaders} HLSL/Cg; \textit{scripts} em C\# controlam a câmera, os modos de renderização e a inspeção interativa. A extensão é compilada como um modo específico para cenas transparentes, mantendo disponíveis os modos de \textit{sphere tracing}, CTSS e CTSS com SER para comparação.
+
+\subsection{Integração do Método}
+No modo de transparência, o traçado registra em uma máscara de bits as camadas transparentes já atingidas. A cada passo, a consulta SDF desconsidera essas camadas, mas mantém as demais geometrias, inclusive as opacas; assim, a marcha prossegue conforme as distâncias retornadas pela cena, sem um deslocamento fixo para atravessar o objeto. A acumulação de cobertura é feita por pixel e subpixel: cinco planos de bits codificam contadores de ocupação, e a contribuição de cada amostra depende de sua opacidade e da capacidade ainda livre. A ocupação restante determina o peso do fundo.
+
+O número de níveis usado na acumulação é adaptado por pixel a partir das contribuições de opacidade encontradas e limitado pelo máximo definido para cada cena. Na configuração principal, esse limite é oito; a cena específica com nove camadas permite até dezesseis. Portanto, o valor efetivo não deve ser descrito como um número global fixo de níveis. Os \textit{shaders} e as funções SDF das cenas concentram a travessia e a composição; o controlador C\# permite alternar os modos e inspecionar a ocupação calculada em um pixel.
+
+No nível de registradores do \textit{fragment shader}, os cinco planos de bits codificam em binário a ocupação de cada subpixel ($0$ a $31$) junto a uma máscara de saturação. Para implementar o \textit{spillover} sem laço interno por subpixel, o \textit{shader} inicializa uma máscara de bits pendentes (\texttt{remaining}) com os subpixels cobertos pela amostra que ainda não atingiram $K_{\mathrm{ativo}}$ e percorre os níveis $m = 0, \dots, K_{\mathrm{ativo}}-1$ com saída antecipada quando \texttt{remaining} zera. Em cada nível $m$, identifica o subconjunto de subpixels atualmente naquele nível (\texttt{bitsAtM}), aplica o mesmo incremento $\Delta m_j$ sobre $K_{\mathrm{ativo}}-m$ nos cinco planos de bits e limpa apenas \texttt{bitsAtM} da máscara pendente; assim, os subpixels em outros níveis continuam sendo atendidos nas iterações seguintes sem descarte parcial, enquanto amostras opacas saltam diretamente para $K_{\mathrm{ativo}}$ em tempo $O(1)$. O fluxo essencial da extensão está resumido na Listagem~\ref{lst:skipmask-occupancy}, omitindo o cálculo geométrico da máscara CTSS e o sombreamento.
+
+A máscara de travessia é independente dos planos de ocupação: um \texttt{uint} marca IDs de camadas transparentes (codificados a partir de 100), e cada consulta chama a função SDF da cena com essa máscara. Ao encontrar uma oclusão cônica completa em uma camada ainda não marcada, o código define o bit, limpa os estados de \textit{hit} parcial e repete a consulta sem incrementar $t$. Isso evita tanto a recontagem da camada quanto a remoção acidental de objetos opacos. Na cena de nove camadas, a função SDF também verifica uma caixa delimitadora conservadora antes de avaliar as nove superfícies, para evitar consultas a primitivas fora do volume em que podem existir.
+
+A SER é preservada como mecanismo da baseline, não como parte da nova regra de transparência. Ela é executada após um \textit{hit} final de oclusão completa e opera sobre a última amostra opaca: compara a normal local com uma normal estimada em escala maior, avalia a curvatura e, quando os limiares permitem, reconstrói uma aresta secundária dentro do raio do cone. A camada secundária é reavaliada e projetada na superfície, e sua cobertura é incorporada à amostra final. Uma camada transparente que dispara a continuação SkipMask não encerra a marcha e, por isso, não é tratada como o \textit{hit} opaco final da SER. Essa separação mantém a reconstrução de arestas da baseline enquanto as amostras transparentes são acumuladas; em contrapartida, as arestas internas dos próprios objetos transparentes (por exemplo, os cantos dos painéis) não passam pela SER.
+
+O sombreamento também distingue os caminhos de visibilidade. As sombras suaves transparentes usam consultas SDF com a mesma máscara de camadas, acumulando uma atenuação colorida aproximada por superfície e preservando oclusores opacos. Já o cálculo de oclusão ambiente usa cinco avaliações da SDF ao longo da normal e pondera cada avaliação pela opacidade identificada; não integra uma cadeia de transmitância multi-camada. Portanto, as sombras coloridas são uma aproximação por camada e a oclusão ambiente não deve ser interpretada como transporte óptico completo.
+
+\begin{lstlisting}[float=htbp,language=Python,caption={Pseudocódigo da travessia SkipMask e da acumulação de ocupação por subpixel.},label={lst:skipmask-occupancy}]
+H <- conjunto vazio
+t <- t_min
+para cada passo da marcha:
+    p <- origem + t * direcao
+    (d, id) <- consultar_SDF(p, excluindo=H)
+    r <- raio_cone(t)
+    se ha_hit_conico(p, d, r):
+        atualizar_amostra_CTSS(p, id, d, r)
+
+    se oclusao_total(r, d):
+        se transparente(id) e camada(id) nao pertence a H:
+            H <- H uniao {camada(id)}
+            limpar_estado_de_hit_aberto()
+            continuar sem alterar t
+        registrar_hit_final()
+        interromper a marcha
+
+    t <- t + max(d * multiplicador_SDF,
+                 r * multiplicador_cone)
+
+K_ativo <- estimar_niveis(amostras, K_max)
+para cada amostra i e cada subpixel j coberto:
+    livre <- K_ativo - ocupacao[j]
+    se livre > 0:
+        se opacidade(i) >= limiar_opaco:
+            incremento <- livre
+        senao:
+            incremento <- clamp(round(opacidade(i) * livre),
+                                1, livre)
+        ocupacao[j] <- ocupacao[j] + incremento
+        peso[i] <- peso[i] + incremento / (32 * K_ativo)
+peso_fundo <- 1 - soma(ocupacao) / (32 * K_ativo)
+\end{lstlisting}
+
+\subsection{Ambiente de Execução}
+A versão do projeto Unity é 2022.3.62f3. Os \textit{shaders} usam alvo 5.0 e distância focal $F=3{,}5$ para a câmera das cenas; o raio do cone é calculado a partir da resolução vertical, de $F$ e do fator de \textit{footprint} do CTSS. O limite de 2048 passos funciona como guarda de segurança da marcha, não como distância de salto. O ensaio de sensibilidade altera o teto $K_{\max}$ sem alterar a estimativa adaptativa de $K_{\mathrm{ativo}}$ nem os parâmetros de cena.
+
+Os metadados registrados para a execução são:
+\begin{itemize}
+    \item \textbf{Sistema operacional e resolução:} Linux 7.0 Ubuntu 26.04, $1280\times720$ pixels;
+    \item \textbf{Processador (CPU) e GPU:} Intel Core i5-1235U, 12 núcleos lógicos; Mesa Intel Graphics (ADL GT2), com 512 MB de memória gráfica reportada;
+    \item \textbf{API gráfica:} OpenGLCore; a versão do driver não foi registrada.
+\end{itemize}
+
+\subsection{Parâmetros e justificativas}
+A Tabela~\ref{tab:parametros_justificativas} separa escolhas herdadas do CTSS/SER, parâmetros de capacidade da implementação e entradas das cenas. Os limites de armazenamento não são apresentados como constantes universais nem como valores ótimos: o único estudo de sensibilidade realizado varia $K_{\max}$ na cena de nove camadas.
+
+\begin{table*}[t]
+  \centering
+  \caption{Parâmetros relevantes, papel no algoritmo e justificativa ou limite da evidência disponível.}
+  \label{tab:parametros_justificativas}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabularx}{\textwidth}{@{}l l X@{}}
+    \toprule
+    \textbf{Parâmetro} & \textbf{Configuração} & \textbf{Justificativa e escopo} \\
+    \midrule
+    Máscara CTSS e contador & 32 posições; cinco planos & A máscara de cobertura tem 32 bits; cinco planos codificam os níveis 0--31, permitindo representar exatamente cada contador sem vetor por subpixel. \\
+    \cmidrule[0.25pt]{1-3}
+    Passo CTSS e limiar & multiplicadores 1 e 0,5; $\varepsilon=0{,}01$ & Configuração herdada do traçado cônico \parencite{artigoBase}: o passo mínimo depende do raio local e da distância SDF. O limiar define a parada do CTSS completo. A extensão não introduz um salto espacial de travessia. \\
+    \cmidrule[0.25pt]{1-3}
+    Reconstrução SER & escalas 1 e 2; similaridade 0,999/0,8; curvatura $10^{-5}$ & Valores das propriedades dos \textit{shaders}, mantidos iguais entre condições para preservar a baseline. O artigo original usa limiar de similaridade de cossenos de $0{,}9999$ e $\epsilon=R_c$ para a normal de grande escala; os valores daqui divergem desses e não foram calibrados por este estudo. \\
+    \cmidrule[0.25pt]{1-3}
+    Limiar de opacidade e normalização & opaco se $\alpha\geq0{,}99$; peso mínimo 0,01 & O limiar encaminha amostras quase opacas ao preenchimento direto; o peso mínimo limita o denominador final e não representa opacidade física. Ambos permanecem fixos. \\
+    \cmidrule[0.25pt]{1-3}
+    Amostras por pixel & 8 na cena padrão; 12 na cena de nove camadas & Capacidade estática do buffer de grupos de impacto. O aumento reserva espaço para a cena de estresse, mas não foi comparado com outros limites; não é uma constante otimizada e pode limitar cenas com mais eventos. \\
+    \cmidrule[0.25pt]{1-3}
+    $K_{\mathrm{base}}$ & 6 na cena padrão; 8 na cena de nove camadas & Valor inicial usado somente quando não há amostras; com amostras, a estimativa por opacidade da Eq.~\ref{eq:active_k} o substitui. Na análise de sensibilidade, o valor-base 8 foi mantido fixo. \\
+    \cmidrule[0.25pt]{1-3}
+    $K_{\max}$ & teto de compilação 8 ou 16; teste 4, 8 e 16 & Limite de capacidade do acumulador. Para a cena de nove camadas, 8 reproduziu a captura RGB de 16 em 8 bits e nenhum dos 64 pixels amostrados excedeu $K_{\mathrm{ativo}}=8$; a conclusão é restrita a essa cena, vista e resolução (ver também a Seção~\ref{sec:quantizacao}). \\
+    \cmidrule[0.25pt]{1-3}
+    Opacidade das camadas & 0,30 (três camadas); 0,15 (nove camadas) & Entradas controladas das cenas sintéticas. A transmitância após três camadas com $\alpha=0{,}30$ é $0{,}7^3\approx0{,}343$; após nove com $\alpha=0{,}15$, é $0{,}85^9\approx0{,}232$. Esses valores mantêm contribuição visível do fundo e não representam materiais calibrados. \\
+    \cmidrule[0.25pt]{1-3}
+    Passos máximos e câmera & $T_{\min}=0{,}01$, $T_{\max}=30$, 2048 passos; $F=3{,}5$ & Os limites definem o intervalo e a guarda superior da marcha; nas inspeções reportadas, o máximo foi 71 passos no pixel diagnóstico e 67 na grade. $F$ controla a projeção e o enquadramento da cena, enquanto o raio do cone também depende da resolução; nenhum desses valores foi otimizado nesta avaliação. \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+
+\section{Metodologia Experimental}
+\label{sec:metodologia}
+
+Os experimentos foram organizados em avaliações visuais da transparência e das bordas, medições de custo de renderização, inspeção local da ocupação e uma análise do erro de quantização da regra de composição. As capturas de sensibilidade foram produzidas pelo mesmo caminho \textit{offscreen} usado na medição. Para permitir comparação controlada, cena, câmera, resolução, modo CTSS + SER com transparência e parâmetros de material permanecem fixos; somente $K_{\max}$ varia no ensaio correspondente.
+
+\subsection{Questões de Pesquisa}
+As avaliações investigam as seguintes questões:
+\begin{itemize}
+    \item \textbf{Q1 (Visibilidade em profundidade):} A extensão mantém visíveis as superfícies transparentes sucessivas e a geometria opaca de fundo nas cenas de teste?
+    \item \textbf{Q2 (Aparência das bordas):} Como as silhuetas e as regiões de sobreposição se comportam visualmente na extensão com transparência em relação à baseline CTSS com SER? A análise é qualitativa; embora a suíte inclua capturas SSAA $4\times4$ por sphere tracing, elas não reproduzem a composição transparente e não servem como referência SSAA pareada para esta comparação.
+    \item \textbf{Q3 (Estrias):} Nas capturas da cena de estresse com nove camadas (\texttt{transparency\_9layers}), a versão atual apresenta estrias (\textit{banding}) como as observadas, em registro histórico, na versão inicial sem \textit{spillover}?
+    \item \textbf{Q4 (Custo de renderização):} Qual é o tempo de renderização medido para cada modo e cena sob uma resolução fixa padronizada, e qual é o custo adicional em relação à baseline CTSS com SER?
+    \item \textbf{Q5 (Erro de quantização):} Quanto a regra de acumulação discreta (Eq.~\ref{eq:dynamic_occupancy}) se afasta da composição analítica \textit{over} em pixels totalmente cobertos por todas as camadas?
+\end{itemize}
+
+\subsection{Baseline e Variantes}
+Embora a suíte também mantenha os modos auxiliares \textit{sphere tracing} e CTSS sem SER para controle em cenas opacas (Seção~4), a avaliação experimental concentra-se nas duas configurações principais para cenas transparentes:
+\begin{itemize}
+    \item \textbf{CTSS com SER:} referência da baseline CTSS/SER sem composição transparente, que encerra a marcha no primeiro objeto;
+    \item \textbf{CTSS com SER e transparência:} modo da proposta, com travessia SkipMask e acumulação de ocupação por subpixel.
+\end{itemize}
+Esse recorte isola o efeito da extensão transparente mantendo ativa a reconstrução de arestas (SER). A implementação adapta $K_{\mathrm{ativo}}$ por pixel até o limite $K_{\max}$ da cena. Na vista usada no ensaio de sensibilidade, $K_{\max}=8$ e 16 geraram capturas RGB de 8 bits idênticas; esse resultado é específico àquela vista e não estabelece suficiência geral de $K_{\max}=8$.
+
+\subsection{Cenas de Teste}
+Selecionaram-se duas cenas SDF transparentes complementares diante da geometria opaca de fundo (esfera vermelha, toro dourado e pilar azul). A cena padrão \texttt{transparency\_row} reúne painel âmbar, esfera ciano e painel arredondado magenta em fileira, expondo silhuetas planas e curvas com regiões de uma, duas e três camadas sobrepostas; a cena \texttt{transparency\_9layers} amplia o estresse para nove superfícies sucessivas com opacidade reduzida e limite de 12 amostras por pixel no buffer CTSS (contra 8 na cena padrão). A Tabela~\ref{tab:cenas_parametros} resume suas opacidades nominais ($\alpha$) e os limites $K_{\max}$ iniciais configurados nos \textit{shaders}; para a cena de nove camadas, esses limites foram comparados na Seção~\ref{sec:kmax_sensibilidade}. A Figura~\ref{fig:cena_inspector} ilustra o cenário de estresse juntamente com o inspetor interativo de pixel utilizado para diagnóstico local da composição.
+
+\begin{table}[t]
+  \centering
+  \caption{Cenas transparentes selecionadas e parametrização inicial dos \textit{shaders}. Os valores de $K_{\max}$ indicam a configuração inicial, sujeita a avaliação experimental de desempenho e qualidade visual.}
+  \label{tab:cenas_parametros}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+    \renewcommand{\arraystretch}{1.42}
+ \begin{tabular}{@{}l c l c@{}}
+    \hline
+    \textbf{Cena} & \textbf{Camadas} & \textbf{Opacidade ($\alpha$)} & \textbf{$K_{\max}$ inicial} \\
+    \hline
+    \texttt{transparency\_row}     & 3 & $0{,}30$ (todas) & 8 \\
+    \hline
+    \texttt{transparency\_9layers} & 9 & $0{,}15$ (todas) & 16 \\
+    \hline
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \begin{subfigure}[b]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{9-camadas.png}
+    \caption{Disposição da cena \texttt{transparency\_9layers} com nove camadas transparentes diante da geometria opaca de fundo.}
+    \label{fig:cena_nove_camadas}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{inspector-9-camadas.png}
+    \caption{Ferramenta de inspeção por pixel aplicada à cena de nove camadas.}
+    \label{fig:pixel_inspector}
+  \end{subfigure}
+  \caption{Cenário de estresse com nove camadas transparentes e ferramenta de inspeção local por pixel usada na análise de ocupação.}
+  \label{fig:cena_inspector}
+\end{figure*}
+
+\subsection{Métricas e Protocolo de Avaliação}
+A avaliação visual compara capturas em câmera estática sob as mesmas condições de cena, resolução e parâmetros de material. Os critérios observados são a visibilidade das camadas transparentes e da geometria opaca de fundo, a continuidade nas regiões de sobreposição, a preservação das silhuetas e a ocorrência de estrias (\textit{banding}). Por não haver modelo físico de refração nem referência fisicamente baseada de transparência na suíte, essa análise tem caráter qualitativo.
+
+Para a medição temporal, o benchmark desativa a sincronização vertical e o limite de quadros e renderiza em textura fora de tela (\textit{offscreen}), em $1280\times720$. O cronômetro abrange \texttt{Graphics.Blit}, sincronização com \texttt{GL.Flush} e leitura de um pixel com \texttt{ReadPixels}; portanto, os tempos incluem sincronização e transferência/leitura, não são tempos puros de GPU. O FPS reportado é $1000/\bar{t}$ e não representa a taxa de quadros da aplicação. O \texttt{FrameTimingManager} é omitido porque não é possível atribuir sua medida ao \textit{blit} manual.
+
+O ensaio de sensibilidade usa um protocolo mais longo para reduzir a influência da ordem e do aquecimento: em cada uma das cinco repetições, a sequência dos três tetos é rotacionada, e cada teto passa por uma renderização de compilação seguida de três renderizações de aquecimento antes dos 30 lotes medidos. Para cada condição, a média, a mediana e o p95 são calculados sobre os lotes daquela repetição; os valores resumidos na tabela agregam as estatísticas de repetição conforme indicado no texto dos resultados. As imagens são capturadas pelo mesmo caminho de renderização, resolução e sincronização. A métrica de diferença é aplicada aos canais RGB, sem incluir alpha, e a captura de $K_{\max}=16$ é apenas uma referência interna de comparação. Assim, PSNR alto indica proximidade entre as duas saídas discretizadas, não proximidade com uma solução óptica de referência.
+
+O inspetor complementa as imagens e os tempos com dados locais que não são recuperáveis a partir de uma média por quadro. A grade de 64 coordenadas é mantida constante nas três condições: cada ponto é o centro de uma célula de uma partição regular $8\times8$ da imagem. Para cada coordenada, o registro inclui o número de amostras, os passos da marcha, $K_{\mathrm{ativo}}$, a ocupação total, a capacidade total de \textit{slots} e o peso do fundo. Valores sem amostra são mantidos, em vez de descartados, para que a cobertura da grade continue explícita. O \textit{benchmark} verifica, para cada coordenada, que a contagem de amostras e o número de passos não mudam quando apenas $K_{\max}$ varia; também valida $K_{\mathrm{ativo}}\leq K_{\max}$, ocupação entre zero e $32K_{\mathrm{ativo}}$ e peso do fundo no intervalo unitário. A presença de pixels com amostras em cada configuração confirma que a grade inclui regiões geométricas relevantes.
+
+Além do \textit{benchmark} geral por modo, foi executado um ensaio de sensibilidade ao teto $K_{\max}$ na cena \texttt{transparency\_9layers}. Foram comparados $K_{\max}\in\{4,8,16\}$, mantendo fixos CTSS com SER e transparência, $K$ base igual a 8, câmera estática e resolução de $1280\times720$. A ordem dos três valores foi rotacionada entre cinco repetições; cada condição teve uma renderização de compilação, três rodadas de aquecimento e 30 lotes cronometrados, cada qual com uma renderização. Cada lote sincroniza a GPU por meio de \texttt{GL.Flush} e leitura de um pixel com \texttt{ReadPixels}; assim, os tempos incluem sincronização e transferência/leitura, não sendo tempos GPU puros nem FPS real da aplicação. Uma grade de $8\times8$ pixels foi inspecionada uma vez para cada teto. O protocolo é determinístico para cenas SDF estáticas e não utiliza sementes aleatórias. O ensaio foi executado no Unity 2022.3.62f3, Linux 7.0 Ubuntu 26.04, com CPU Intel Core i5-1235U, GPU Mesa Intel Graphics (ADL GT2) e API OpenGLCore; a versão do driver não foi registrada.
+
+Para a comparação pareada reportada na Tabela~\ref{tab:benchmark_resultados}, o benchmark automatizado mede CTSS + SER e CTSS + SER com transparência nas cenas \texttt{transparency\_row} e \texttt{transparency\_9layers}, em uma única execução e na mesma ordem. Cada condição teve duas rodadas de aquecimento e oito lotes cronometrados. O tamanho do lote foi 5 para ambas as variantes em \texttt{transparency\_row}; em \texttt{transparency\_9layers}, foi 2 para CTSS + SER e 1 para transparência. O percentual relativo é normalizado por cena, tomando CTSS + SER como $100\%$. A comparação usa a mesma implementação de medição em cada par, mas os lotes curtos e a execução única não estimam variação entre execuções. Como a medição usa renderização manual fora de tela, o \texttt{FrameTimingManager} não fornece tempo GPU atribuível a esses \textit{blits}.
+
+Para a análise de quantização (Q5), a regra da Eq.~\ref{eq:dynamic_occupancy} foi simulada em Python para um subpixel coberto, em sequência, por todas as camadas de cada cena, comparando os pesos discretos $\Delta m_i/K$ e o peso residual com os valores analíticos $\alpha(1-\alpha)^{i-1}$ e $(1-\alpha)^n$. A implementação do \textit{shader} usa \texttt{round} para quantizar $\alpha$ multiplicado pelo número de posições livres; como esse produto é não negativo, a regra equivale a arredondar ao inteiro mais próximo, com empates para cima. A simulação reproduz essa regra, mas não mede a saída da GPU.
+
+
+\section{Resultados}
+\label{sec:resultados}
+
+As capturas identificadas como baseline e versão modificada permitem uma comparação visual qualitativa, e a Figura~\ref{fig:banding} registra a evolução histórica das estrias. Separadamente, o ensaio de sensibilidade de $K_{\max}$ fornece tempos sincronizados, comparação de capturas e diagnóstico agregado de uma grade de $8\times8$ pixels na cena de nove camadas, e a simulação da Seção~\ref{sec:quantizacao} quantifica o erro da composição discreta.
+
+\subsection{Avaliação Visual e Transparência Multi-Camada (Q1 e Q2)}
+\textbf{Comparação entre versões.} A Figura~\ref{fig:comparacao_visual} reúne as capturas com os nomes baseline e modificada. Na baseline, os painéis e a esfera aparecem opacos e ocultam parte da geometria posterior; na versão modificada, as superfícies sucessivas e o fundo tornam-se visíveis ao mesmo tempo. Isso responde afirmativamente a Q1 nas capturas apresentadas. Quanto a Q2, as silhuetas parecem preservadas nas duas versões. A suíte inclui SSAA $4\times4$ por sphere tracing, mas essa variante não compõe as camadas transparentes e, portanto, não é referência pareada para a qualidade de borda do modo transparente. Para atribuir as diferenças ao algoritmo, é necessário que ambas tenham sido capturadas com a mesma cena, câmera, resolução, opacidades e opções de renderização; esses metadados não estão incorporados às imagens.
+
+\begin{figure*}[t]
+  \centering
+  \begin{subfigure}[b]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{versao-baseline.png}
+    \caption{Baseline.}
+    \label{fig:comp_baseline}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{versao-modificada.png}
+    \caption{Versão modificada.}
+    \label{fig:comp_proposta}
+  \end{subfigure}
+  \caption{Comparação qualitativa das versões (baseline e modificada).}
+  \label{fig:comparacao_visual}
+\end{figure*}
+
+\subsection{Estrias, Diagnóstico Histórico de \textit{Spillover} e Ocupação (Q3)}
+A Figura~\ref{fig:banding} registra uma comparação diagnóstica histórica da evolução da implementação: à esquerda, a versão inicial das $K$-bitmasks, sem transbordamento (\textit{spillover}) entre fatias e com estado residual de travessia, exibe estrias perceptíveis nas regiões sobrepostas; à direita, a versão com \textit{spillover} não apresenta estrias visíveis nessa mesma região. Esse registro documenta a correção do defeito durante o desenvolvimento, mas não é uma comparação pareada controlada. A Figura~\ref{fig:cena_nove_camadas}, captura da cena de nove camadas com a versão atual, também não exibe estrias visíveis na escala em que é apresentada.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.48\columnwidth}
+    \centering
+    \includegraphics[width=\textwidth]{transparency_com_bandings.png}
+    \caption{Versão inicial sem \textit{spillover}, com estrias visíveis.}
+    \label{fig:com_banding}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.48\columnwidth}
+    \centering
+    \includegraphics[width=\textwidth]{transparency_sem_bandings.png}
+    \caption{Versão corrigida após suporte a \textit{spillover}.}
+    \label{fig:sem_banding}
+  \end{subfigure}
+  \caption{Comparação diagnóstica histórica do artefato de estrias em superfícies transparentes sobrepostas entre a adaptação inicial das $K$-bitmasks e a correção com \textit{spillover}.}
+  \label{fig:banding}
+\end{figure}
+
+No diagnóstico pontual da Figura~\ref{fig:pixel_inspector}, o pixel indicado na interface como $(595,403)$ --- distinto das 64 coordenadas da grade --- registra $K_{\mathrm{ativo}}=16$, sete amostras colhidas (seis transparentes com $\alpha=0{,}15$ e uma amostra opaca correspondente ao toro de fundo), ocupação saturada em 512/512 posições-nível, peso de fundo nulo e 71 passos de marcha. A imagem discrimina as contribuições das sete amostras, mostrando as seis camadas transparentes (a sexta com menor cobertura) antecedendo o oclusor opaco. A Figura~\ref{fig:cena_nove_camadas} usa uma câmera mais próxima e diferente da vista da Figura~\ref{fig:kmax_captures}. Nesse pixel, com $K_{\max}=8$, o incremento mínimo atribui uma unidade a cada camada transparente: restam duas das oito unidades para o toro, com peso de 0,25, contra aproximadamente 0,377 na composição analítica após seis camadas ($0{,}85^6$). Portanto, este diagnóstico é um contraexemplo à suficiência geral de $K_{\max}=8$; a igualdade RGB entre 8 e 16 reportada para a vista da Figura~\ref{fig:kmax_captures} aplica-se somente àquela câmera e à quantização de 8 bits.
+
+\subsection{Sensibilidade ao teto \texorpdfstring{$K_{\max}$}{Kmax}}
+\label{sec:kmax_sensibilidade}
+O ensaio controlado comparou cinco repetições de cada teto. A Figura~\ref{fig:kmax_captures} apresenta as capturas pareadas, e a Tabela~\ref{tab:kmax_sensibilidade} resume os tempos: a média reportada é a média das cinco médias por repetição, a coluna de medianas é a média das cinco medianas por repetição e o p95 é a média dos cinco percentis 95. O FPS é apenas o inverso da média sincronizada. RMSE e PSNR comparam as capturas RGB de 8 bits contra $K_{\max}=16$, que serve como referência comparativa, não como verdade óptica.
+
+\begin{figure*}[t]
+  \centering
+  \begin{subfigure}[b]{0.32\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{capture_kmax4.png}
+    \caption{$K_{\max}=4$.}
+    \label{fig:kmax_capture4}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.32\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{capture_kmax8.png}
+    \caption{$K_{\max}=8$.}
+    \label{fig:kmax_capture8}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.32\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{capture_kmax16.png}
+    \caption{$K_{\max}=16$ (referência).}
+    \label{fig:kmax_capture16}
+  \end{subfigure}
+  \caption{Comparação visual das capturas do \textit{benchmark} de sensibilidade na cena \texttt{transparency\_9layers}, em $1280\times720$. Cena, câmera estática, modo CTSS + SER com transparência e demais parâmetros foram mantidos fixos; somente o teto $K_{\max}$ variou. A captura de 16 é referência comparativa, não \textit{ground truth} óptico.}
+  \label{fig:kmax_captures}
+\end{figure*}
+
+\begin{table*}[t]
+  \centering
+  \caption{Sensibilidade ao teto $K_{\max}$ na cena \texttt{transparency\_9layers}, em $1280\times720$. As métricas visuais usam $K_{\max}=16$ como referência comparativa; $K_{\mathrm{ativo}}$ é a faixa observada na grade diagnóstica de 64 pixels.}
+  \label{tab:kmax_sensibilidade}
+  \footnotesize
+  
+  \setlength{\tabcolsep}{4pt}
+    \renewcommand{\arraystretch}{1.42}
+  \begin{tabular}{@{}c c c c c c c c@{}}
+    \hline
+    $K_{\max}$ & Média (ms) & Média das medianas (ms) & p95 (ms) & FPS derivado & RMSE RGB & PSNR (dB) & Faixa $K_{\mathrm{ativo}}$ \\
+    \hline
+    4  & 77{,}006 & 76{,}858 & 78{,}068 & 12{,}99 & 0{,}01925375 & 34{,}3097 & 2--4 \\
+    \hline
+    8  & 77{,}174 & 76{,}998 & 78{,}334 & 12{,}96 & 0 & $\infty$ & 2--8\\
+    \hline
+    16 & 77{,}017 & 76{,}601 & 79{,}259 & 12{,}98 & -- & -- & 2--8\\
+    \hline
+  \end{tabular}
+\end{table*}
+
+Para quantificar a diferença entre capturas, o RMSE é calculado sobre os três canais RGB após normalização dos valores de 8 bits para $[0,1]$, e o PSNR é $-20\log_{10}(\mathrm{RMSE})$; quando o RMSE é zero, o PSNR tende ao infinito. Na vista fixa deste ensaio, a captura de $K_{\max}=8$ teve os mesmos valores RGB de 8 bits que a captura de $K_{\max}=16$ em todos os 921.600 pixels (RMSE zero). Para $K_{\max}=4$, a diferença em relação à referência foi pequena, mas não nula (RMSE 0{,}01925375; PSNR 34{,}3097 dB). Na grade inspecionada, 56 dos 64 pixels continham amostras em cada condição; a quantidade de amostras por pixel variou de 0 a 3, os passos de marcha de 13 a 67 e o peso do fundo de 0 a 1. O maior $K_{\mathrm{ativo}}$ observado foi 4 para teto 4 e 8 para os tetos 8 e 16. A ocupação total variou de 0 a 128 posições-nível para teto 4 (capacidade de 64 a 128), e de 0 a 256 para os tetos 8 e 16 (capacidade de 64 a 256).
+
+No ensaio de sensibilidade, $K_{\max}=8$ reproduziu a captura RGB de $K_{\max}=16$ em 8 bits na vista da Figura~\ref{fig:kmax_captures}; não foi adotado como configuração para todos os ensaios. O benchmark de desempenho da Tabela~\ref{tab:benchmark_resultados} usou o valor padrão $K_{\max}=16$ na cena de nove camadas. A média temporal foi aproximadamente 0{,}2\% maior que a de $K_{\max}=16$, diferença modesta diante da variação entre repetições; portanto, ela não deve ser interpretada como ganho de desempenho estatisticamente demonstrado. A igualdade das capturas é específica à cena, câmera e resolução avaliadas, e deve ser lida junto com a análise a seguir.
+
+\subsection{Erro de quantização da composição discreta (Q5)}
+\label{sec:quantizacao}
+A Tabela~\ref{tab:quantizacao} compara, para um subpixel coberto por todas as camadas, a regra discreta com a composição analítica. Para três camadas com $\alpha=0{,}30$, o desvio máximo em um peso é de $0{,}05$ com $K=8$ e de $0{,}076$ com $K=7$, valor que a Eq.~\ref{eq:active_k} produz para essa cena quando não há amostra opaca ao fundo (a menor contribuição positiva, $0{,}3\cdot0{,}7^2=0{,}147$, resulta em $\lceil 1/0{,}147\rceil=7$). Para $K=8$ neste exemplo, a regra subestima o peso da primeira camada e superestima o peso do fundo; com $K=7$, o peso discreto do fundo (0,286) fica abaixo do valor analítico (0,343), como mostra a Tabela~\ref{tab:quantizacao}.
+
+Para nove camadas com $\alpha=0{,}15$, o incremento mínimo de uma unidade domina quando $\alpha(K-m)<0{,}5$. Com $K=16$, o desvio máximo é de $0{,}044$, e a cobertura total é superestimada (peso de fundo $0{,}188$ contra $0{,}232$). Com $K=8$, cada uma das oito primeiras camadas recebe uma unidade e a saturação ocorre antes da nona: o fundo recebe peso nulo, contra $0{,}232$ analítico, e a nona camada não contribui. Essa situação só se manifesta em pixels cujo raio atravessa as nove camadas, o que não ocorreu na grade de 64 pixels (que não excedeu $K_{\mathrm{ativo}}=8$) e não é provado para a imagem inteira. Por isso, a igualdade das capturas de 8 e 16 em 8 bits não garante que $K_{\max}=8$ seja suficiente para cenas ou vistas em que o raio atravessa todas as camadas.
+
+\begin{table}[t]
+  \centering
+  \caption{Simulação da Eq.~\ref{eq:dynamic_occupancy} para um subpixel totalmente coberto por $n$ camadas de opacidade $\alpha$, contra a composição analítica. Desvio = maior diferença absoluta entre os pesos das camadas ou do fundo.}
+  \label{tab:quantizacao}
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabular}{@{}c c c c c c@{}}
+    \toprule
+    $n$ & $\alpha$ & $K$ & Fundo discreto & Fundo analítico & Desvio \\
+    \midrule
+    3 & 0,30 & 7  & 0,286 & 0,343 & 0,076 \\
+    \cmidrule[0.25pt]{1-6}
+    3 & 0,30 & 8  & 0,375 & 0,343 & 0,050 \\
+    \cmidrule[0.25pt]{1-6}
+    9 & 0,15 & 8  & 0,000 & 0,232 & 0,232 \\
+    \cmidrule[0.25pt]{1-6}
+    9 & 0,15 & 16 & 0,188 & 0,232 & 0,044 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Desempenho e Custo Temporal (Q4)}
+Os resultados da Tabela~\ref{tab:benchmark_resultados} vêm da execução pareada descrita na Seção~5.4: duas rodadas de aquecimento e oito lotes cronometrados por condição, com tamanho de lote 5 para as duas variantes em \texttt{transparency\_row}, 2 para CTSS + SER e 1 para transparência em \texttt{transparency\_9layers}. Os tempos por imagem incluem sincronização e leitura de pixel; portanto, o FPS é uma conversão do tempo medido e não a taxa de quadros da aplicação. O ambiente foi Unity 2022.3.62f3 em Linux 7.0 Ubuntu 26.04, CPU Intel Core i5-1235U, GPU Mesa Intel Graphics (ADL GT2), 512 MB de memória gráfica reportada e API OpenGLCore. O tempo de GPU não é informado, pois o \texttt{FrameTimingManager} mede quadros apresentados e não pode ser atribuído ao \textit{blit} \textit{offscreen}.
+
+\begin{table*}[tb]
+  \centering
+  \caption{Custo de renderização das variantes transparentes em $1280\times720$. O percentual relativo é normalizado por cena, tomando CTSS + SER como referência $100\%$. Os tempos incluem sincronização e leitura de pixel.}
+  \label{tab:benchmark_resultados}
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabularx}{\columnwidth}{@{}l X c@{}}
+    \toprule
+    \textbf{Cena / variante} & \textbf{Média / mediana / p95 (ms)} & \textbf{FPS / rel. (\%)} \\
+    \midrule
+    \shortstack[l]{\texttt{transparency\_row}\\CTSS + SER} & 15{,}41 / 15{,}37 / 15{,}76 & 64{,}89 / 100{,}0 \\
+    \cmidrule[0.25pt]{1-3}
+    \shortstack[l]{\texttt{transparency\_row}\\CTSS + SER + Transp.} & 28{,}93 / 28{,}95 / 29{,}14 & 34{,}56 / 187{,}8 \\
+    \cmidrule[0.25pt]{1-3}
+    \shortstack[l]{\texttt{transparency\_9layers}\\CTSS + SER} & 60{,}00 / 59{,}99 / 60{,}71 & 16{,}67 / 100{,}0 \\
+    \cmidrule[0.25pt]{1-3}
+    \shortstack[l]{\texttt{transparency\_9layers}\\CTSS + SER + Transp.} & 77{,}73 / 77{,}83 / 78{,}41 & 12{,}87 / 129{,}5 \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+Na cena \texttt{transparency\_row}, o tempo médio sincronizado passou de 15{,}41 para 28{,}93 ms ao habilitar transparência, aumento de 87{,}8\% sobre CTSS + SER. Na cena \texttt{transparency\_9layers}, com o teto padrão $K_{\max}=16$, passou de 60{,}00 para 77{,}73 ms, aumento de 29{,}5\%. O material da cena de nove camadas manteve o padrão $K_{\max}=16$. Os tempos novos vêm de uma execução com oito lotes por condição e são descritivos: não estimam variabilidade entre execuções. A baseline e a variante transparente usam a mesma cena, câmera, resolução, material e protocolo; o modo transparente, porém, também revela camadas posteriores, então a diferença inclui esse trabalho além da composição.
+
+
+\section{Discussão}
+
+Os dados sustentam três resultados distintos. Primeiro, o descarte seletivo de camadas e a ocupação por subpixel permitem representar as superfícies sucessivas e o fundo opaco na cena sintética de estresse, e o registro histórico documenta o desaparecimento das estrias visíveis após o suporte a \textit{spillover}. Segundo, a análise de sensibilidade mostra que $K_{\max}=8$ reproduziu a saída RGB de 8 bits de $K_{\max}=16$ nesta vista, e que $K_{\max}=4$ produziu diferença pequena, mas mensurável. Terceiro, a simulação mostra que a quantização discreta introduz desvios de ordem $10^{-2}$ nos pesos e satura precocemente quando $K$ é menor que o número de camadas empilhadas. O primeiro resultado é visual e diagnóstico; o segundo é uma comparação numérica contra outra configuração do mesmo método, não contra uma referência óptica; o terceiro é uma simulação da regra, não uma medição da GPU.
+
+\subsection{Interpretação e custo}
+Na vista do ensaio da Figura~\ref{fig:kmax_captures}, a grade de 64 pontos chegou a $K_{\mathrm{ativo}}=8$ tanto para tetos 8 quanto 16 e as capturas RGB quantizadas foram idênticas. Esse resultado não se estende à vista mais próxima do diagnóstico da Figura~\ref{fig:pixel_inspector}, que mostra um caso em que $K_{\max}=8$ reduz o peso do fundo; portanto, 8 é apenas uma configuração comparada, não um teto suficiente em geral. Como os tempos médios dos três tetos estão próximos e a variação entre repetições é comparável à diferença entre médias, os dados não sustentam ganho de desempenho significativo ao reduzir o teto.
+
+Na Tabela~\ref{tab:benchmark_resultados}, a variante transparente levou mais tempo que CTSS + SER em ambas as cenas. A marcha continua após camadas transparentes e a composição atualiza contadores de ocupação, o que oferece uma explicação plausível para o custo adicional; contudo, as medições incluem sincronização e transferência de pixels e não isolam operações da GPU. Os tempos derivados do modo transparente variam de 12,87 a 34,56 FPS a $1280\times720$. Na cena de nove camadas, o valor é aproximadamente 13 FPS; como esses números são inversos de tempos sincronizados com leitura de pixel, não os interpretamos como taxa de quadros da aplicação nem como evidência de uso interativo.
+
+\subsection{Limitações e validade}
+\label{sec:limitacoes}
+A composição não modela refração e usa níveis discretos de transmitância; sombras transparentes são aproximadas por atenuação por camada e a oclusão ambiente não acumula uma cadeia multi-camada. As cenas são SDFs sintéticas e estáticas. O limite de 12 grupos de amostra na cena de nove camadas e as escolhas de SER foram mantidos fixos, sem estudo de sensibilidade próprio. Por construção, camadas transparentes não passam pela SER, de modo que arestas internas dos objetos transparentes não são reconstruídas. A inspeção diagnóstica de camadas internas ainda cobre 64 posições regulares, não todos os 921.600 pixels. Separadamente, a comparação integral das capturas RGB de 8 bits de $K_{\max}=8$ e 16 teve RMSE zero em todos os pixels; isso mostra igualdade após quantização nesta captura, mas não identifica se algum raio percorre as nove camadas.
+
+As capturas de baseline/modificada e da correção histórica são qualitativas; os nomes identificam as variantes, mas não comprovam por si só que câmera, exposição e parâmetros estavam pareados, e uma atribuição causal requer novas capturas feitas no mesmo estado. A suíte inclui capturas SSAA $4\times4$ por sphere tracing, mas não uma referência SSAA da mesma composição multi-camada transparente; assim, a qualidade das bordas transparentes ainda não foi comparada a uma referência de supersamplagem equivalente. Os tempos incluem sincronização e \texttt{ReadPixels}, e foram obtidos em um adaptador integrado Mesa/OpenGLCore; a memória reportada pelo Unity não mede o uso efetivo do algoritmo. Os percentuais de custo são descritivos do equipamento e do protocolo registrados, não estimativas universais.
+
+\subsection{Próximos passos experimentais}
+A avaliação deve ser ampliada por (1) repetições independentes de cada modo e baseline com o mesmo número de camadas, (2) uma referência SSAA de $8\times8$ ou $16\times16$ aplicada à mesma composição (as capturas SSAA $4\times4$ existentes usam sphere tracing sem a composição multi-camada), (3) inspeção integral que registre as IDs transparentes atravessadas em cada pixel, para determinar se algum raio encontra as nove camadas, (4) variação controlada de opacidade, número e separação das camadas, e eventual correção do incremento mínimo, (5) testes específicos do limite de amostras e dos limiares SER, e (6) avaliação de movimento de câmera, cintilação e estabilidade temporal. Medições de GPU sem transferência e uma referência de transparência fisicamente baseada permitiriam separar custo de composição, qualidade perceptual e erro óptico.
+
+
+\section{Conclusão}
+
+Este trabalho implementou e avaliou, de forma preliminar, a extensão do CTSS com SER para cenas SDF com transparência multi-camada indicada nos trabalhos futuros do artigo original, mediante dois mecanismos: a máscara SkipMask, que retira das consultas as camadas transparentes já atingidas sem deslocamento espacial fixo, e a ocupação por níveis discretos, que atribui contribuição fracionária às posições subpixel ainda livres. A inclusão de \textit{spillover} entre níveis evita descartar parte da cobertura quando uma amostra subsequente encontra posições em estados diferentes.
+
+Na vista da Figura~\ref{fig:kmax_captures}, $K_{\max}=8$ produziu a mesma captura RGB de 8 bits que o teto 16 e a grade diagnóstica não excedeu $K_{\mathrm{ativo}}=8$. Esse resultado é restrito àquela vista: o pixel $(595,403)$ da vista mais próxima da Figura~\ref{fig:pixel_inspector}, com seis camadas transparentes e o toro opaco, mostra que $K_{\max}=8$ atribui peso 0,25 ao toro, em vez de aproximadamente 0,377 analítico. Portanto, os resultados não sustentam suficiência geral de $K_{\max}=8$. As medições indicam acréscimo de 29,5\% a 87,8\% no tempo sincronizado do modo transparente, sem permitir atribuí-lo exclusivamente à GPU nem apenas à composição. A composição permanece uma aproximação sem refração; ampliar os testes de qualidade (com referência SSAA e analítica), desempenho e estabilidade temporal é necessário antes de generalizar as conclusões.
+
+\printbibliography[title={Referências}]
+
+\end{document}
