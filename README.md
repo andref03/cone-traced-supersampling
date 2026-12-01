@@ -106,9 +106,11 @@ No Editor, também está disponível o menu **CTSS → Run Headless 720p Benchma
 
 ## Uso de ferramentas de IA
 
-Foram utilizados Gemini 4 e Luna 6 como ferramentas de apoio ao longo do projeto. Eles auxiliaram na compreensão do artigo original, com exemplos e imagens ilustrativas; na implementação, com a geração de cenas complexas e benchmarks; e na produção do artigo em LaTeX, especialmente na melhoria da escrita, elaboração de fórmulas, imagens e tabelas.
+O Luna 6 foi utilizado como apoio à redação e à formatação do artigo em LaTeX, incluindo sugestões de clareza textual e auxílio na preparação de fórmulas, imagens e tabelas. Os autores avaliaram e editaram as sugestões.
 
-As ferramentas também foram usadas para compreender implementações realizadas e gerar pseudocódigos que facilitassem a abstração das etapas e dos algoritmos.
+O Gemini 4 foi utilizado como apoio à pesquisa e à programação: auxiliou na compreensão do artigo original, na discussão de alternativas de implementação, na geração de cenas complexas e benchmarks e na elaboração de pseudocódigos para facilitar a abstração dos algoritmos. As decisões metodológicas, a implementação final e a interpretação dos resultados são de responsabilidade dos autores.
+
+A imagem `article/images/travessia_skipmask_matriz.jpeg` foi gerada com o ChatGPT a partir de um prompt elaborado pelos autores.
 
 ## Referência Base
 
